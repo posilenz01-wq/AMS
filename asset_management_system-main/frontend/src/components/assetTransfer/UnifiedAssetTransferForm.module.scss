@@ -1,0 +1,139 @@
+.AssetStepsContainer {
+  border-radius: 6px;
+  padding: 20px;
+  background-color: #fdfdfd;
+  
+  .pageTitle {
+    font-size: 20px;
+    font-weight: 400;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+  }
+  
+  .formContainer,
+  .formRowContainer {
+    display: flex;
+    gap: 20px 40px;
+    flex-wrap: wrap;
+    
+    .formFields {
+      width: calc(50% - 20px);
+      
+      label {
+        font-size: 14px;
+        color: #576473;
+        margin-bottom: 10px;
+        display: block;
+      }
+
+      &.fullWidth {
+        width: 100%;
+      }
+    }
+  }
+
+  .validationSection {
+    margin-bottom: 24px;
+    padding: 16px;
+    border: 1px solid #e0e0e0;
+    border-radius: 6px;
+    background-color: #fafafa;
+  }
+
+  .movementTrackingSection {
+    margin-bottom: 16px;
+    border: 1px solid #e0e0e0;
+    padding: 16px;
+    border-radius: 6px;
+    background-color: #fafafa;
+
+    .sectionTitle {
+      font-size: 16px;
+      font-weight: 500;
+      margin-bottom: 12px;
+      color: #333;
+    }
+  }
+
+  .fileUploadSection {
+    margin-bottom: 16px;
+
+    .uploadButton {
+      margin-bottom: 8px;
+    }
+
+    .selectedFiles {
+      padding: 16px;
+      margin-top: 8px;
+      background-color: #f5f5f5;
+      border-radius: 6px;
+
+      .fileItem {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 8px;
+
+        .fileName {
+          font-size: 14px;
+          color: #333;
+        }
+
+        .fileSize {
+          font-size: 12px;
+          color: #666;
+          margin-left: 8px;
+        }
+      }
+    }
+  }
+
+  .buttonContainer {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    margin-top: 24px;
+    gap: 16px;
+
+    .rightButtons {
+      display: flex;
+      gap: 12px;
+    }
+  }
+}
+
+.errorMessage {
+  color: #d32f2f;
+  font-size: 14px;
+  margin-top: 8px;
+  margin-bottom: 16px;
+}
+
+.loadingContainer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+// Responsive design
+@media (max-width: 768px) {
+  .AssetStepsContainer {
+    .formContainer {
+      .formFields {
+        width: 100%;
+      }
+    }
+
+    .buttonContainer {
+      flex-direction: column;
+      align-items: stretch;
+
+      .rightButtons {
+        justify-content: center;
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+
+@for $i from 1 through 30 {
+    .r#{$i}{
+        border-radius: #{$i}px
+    }
+}
+
+.r50{
+    border-radius: 50%;
+}

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Asset Lifecycle History</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50">
+  <div class="flex">
+    <!-- Sidebar -->
+    <div data-component="Sidebar" class="w-64 bg-gray-800 text-white h-screen fixed left-0 top-0">
+      <!-- See: components/sidebar.html -->
+    </div>
+    <!-- Main Content -->
+    <div class="ml-64 flex-1 min-h-screen">
+      <!-- Header -->
+      <div data-component="Header" class="flex items-center justify-between p-4 bg-white shadow-sm border-b border-gray-200">
+        <h1 class="text-2xl font-bold" data-prop="title">Asset Lifecycle History</h1>
+        <div class="flex items-center space-x-4">
+          <span class="inline-block w-8 h-8 bg-gray-300 rounded-full"></span>
+        </div>
+      </div>
+      <!-- Page Content -->
+      <div class="p-6 space-y-8">
+        <div class="bg-white rounded-lg shadow-md p-6">
+          <h2 class="text-xl font-semibold mb-4">Lifecycle Timeline</h2>
+          <div data-component="Timeline" class="relative border-l-2 border-gray-200 ml-3 pl-6 py-2">
+            <!-- See: components/timeline.html (to be created) -->
+            <div class="mb-6 relative">
+              <div class="absolute -left-6 top-1 w-4 h-4 bg-blue-500 rounded-full border-2 border-white"></div>
+              <div>
+                <div class="font-medium">Transferred</div>
+                <div class="text-xs text-gray-500">2025-04-10 by John Doe</div>
+                <div class="text-sm">Asset transferred to Branch B</div>
+              </div>
+            </div>
+            <div class="mb-6 relative">
+              <div class="absolute -left-6 top-1 w-4 h-4 bg-green-500 rounded-full border-2 border-white"></div>
+              <div>
+                <div class="font-medium">Deployed</div>
+                <div class="text-xs text-gray-500">2025-04-01 by Jane Smith</div>
+                <div class="text-sm">Asset deployed to Warehouse A</div>
+              </div>
+            </div>
+            <div class="mb-6 relative">
+              <div class="absolute -left-6 top-1 w-4 h-4 bg-gray-400 rounded-full border-2 border-white"></div>
+              <div>
+                <div class="font-medium">Acquired</div>
+                <div class="text-xs text-gray-500">2025-03-15 by Jane Smith</div>
+                <div class="text-sm">Asset acquired and tagged</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="bg-white rounded-lg shadow-md p-6">
+          <h2 class="text-xl font-semibold mb-4">Event Log</h2>
+          <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-gray-200">
+              <thead>
+                <tr>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Event</th>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Performed By</th>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="px-4 py-2">2025-04-10</td>
+                  <td class="px-4 py-2">Transferred</td>
+                  <td class="px-4 py-2">John Doe</td>
+                  <td class="px-4 py-2">To Branch B</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2">2025-04-01</td>
+                  <td class="px-4 py-2">Deployed</td>
+                  <td class="px-4 py-2">Jane Smith</td>
+                  <td class="px-4 py-2">To Warehouse A</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2">2025-03-15</td>
+                  <td class="px-4 py-2">Acquired</td>
+                  <td class="px-4 py-2">Jane Smith</td>
+                  <td class="px-4 py-2">Asset tagged</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <button class="mt-4 px-4 py-2 rounded-md bg-blue-600 text-white" data-component="Button" data-prop-variant="primary">Export Log</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

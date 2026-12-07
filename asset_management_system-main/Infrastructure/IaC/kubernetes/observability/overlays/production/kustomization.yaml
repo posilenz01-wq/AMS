@@ -1,0 +1,188 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: observability
+
+# Extend the base layer
+resources:
+  - ../../base
+  - secrets/secret-provider-class.yaml
+
+# ── Production-specific patches ──────────────────────────────────────────────
+patches:
+  # Namespace label
+  - patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: observability
+        labels:
+          environment: production
+    target:
+      kind: Namespace
+      name: observability
+
+  # Grafana: production subdomain
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: grafana
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: grafana
+                env:
+                  - name: GF_SERVER_ROOT_URL
+                    value: "https://grafana.gwcassetvision.com/"
+                  - name: GF_SERVER_SERVE_FROM_SUB_PATH
+                    value: "false"
+    target:
+      kind: Deployment
+      name: grafana
+
+  # Grafana ingress: https://grafana.gwcassetvision.com/
+  - patch: |-
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: grafana-ingress
+        namespace: observability
+      spec:
+        tls:
+          - hosts:
+              - grafana.gwcassetvision.com
+            secretName: grafana-production-tls
+        rules:
+          - host: grafana.gwcassetvision.com
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: grafana
+                      port:
+                        number: 3000
+    target:
+      kind: Ingress
+      name: grafana-ingress
+
+  # Prometheus + Alertmanager production subdomains
+  - patch: |-
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: observability-ingress
+        namespace: observability
+        annotations:
+          nginx.ingress.kubernetes.io/rewrite-target: null
+          nginx.ingress.kubernetes.io/use-regex: null
+      spec:
+        tls:
+          - hosts:
+              - prometheus.gwcassetvision.com
+              - alerts.gwcassetvision.com
+            secretName: observability-production-tls
+        rules:
+          - host: prometheus.gwcassetvision.com
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: prometheus
+                      port:
+                        number: 9090
+
+          - host: alerts.gwcassetvision.com
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: alertmanager
+                      port:
+                        number: 9093
+    target:
+      kind: Ingress
+      name: observability-ingress
+
+  # Prometheus external URL
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: prometheus
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: prometheus
+                args:
+                  - '--config.file=/etc/prometheus/prometheus.yml'
+                  - '--storage.tsdb.path=/prometheus'
+                  - '--storage.tsdb.retention.time=30d'
+                  - '--storage.tsdb.retention.size=45GB'
+                  - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+                  - '--web.console.templates=/usr/share/prometheus/consoles'
+                  - '--web.enable-lifecycle'
+                  - '--web.enable-admin-api'
+                  - '--web.external-url=https://prometheus.gwcassetvision.com'
+    target:
+      kind: Deployment
+      name: prometheus
+
+  # Alertmanager external URL
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: alertmanager
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: alertmanager
+                args:
+                  - '--config.file=/etc/alertmanager/alertmanager.yml'
+                  - '--storage.path=/alertmanager'
+                  - '--web.external-url=https://alerts.gwcassetvision.com'
+    target:
+      kind: Deployment
+      name: alertmanager
+
+# ── ConfigMap replacements: environment-specific data ────────────────────────
+# Replaces the base prometheus-config ConfigMap with the production version
+# that has the correct external_labels (cluster, environment).
+configMapGenerator:
+  - name: prometheus-config
+    namespace: observability
+    behavior: replace
+    files:
+      - prometheus.yml=configs/prometheus.yml
+
+  - name: promtail-config
+    namespace: observability
+    behavior: replace
+    files:
+      - promtail.yaml=configs/promtail.yaml
+
+  - name: alertmanager-config
+    namespace: observability
+    behavior: replace
+    files:
+      - alertmanager.yml=configs/alertmanager.yml
+      - email-template.tmpl=configs/email-template.tmpl
+
+  - name: tempo-config
+    namespace: observability
+    behavior: replace
+    files:
+      - tempo.yaml=configs/tempo.yaml

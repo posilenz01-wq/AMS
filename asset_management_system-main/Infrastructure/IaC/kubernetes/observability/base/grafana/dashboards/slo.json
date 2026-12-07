@@ -1,0 +1,280 @@
+{
+  "__inputs": [],
+  "__requires": [],
+  "description": "SLO error budget, burn rates, and availability",
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "steps": [
+              { "color": "red",    "value": null },
+              { "color": "yellow", "value": 0.99 },
+              { "color": "green",  "value": 0.999 }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "orientation": "auto" },
+      "targets": [
+        {
+          "expr": "1 - sum(rate(django_http_requests_total{status=~\"5..\"}[30d])) / sum(rate(django_http_requests_total[30d]))",
+          "legendFormat": "30d availability",
+          "refId": "A"
+        }
+      ],
+      "title": "Availability (30 days)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 0.001,
+          "thresholds": {
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "yellow", "value": 0.0005 },
+              { "color": "red",    "value": 0.0009 }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "id": 2,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+      "targets": [
+        {
+          "expr": "1 - (1 - sum(rate(django_http_requests_total{status=~\"5..\"}[30d])) / sum(rate(django_http_requests_total[30d])))",
+          "legendFormat": "error budget consumed",
+          "refId": "A"
+        }
+      ],
+      "title": "Error Budget Consumed",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "yellow", "value": 3 },
+              { "color": "red",    "value": 14 }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "id": 3,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+      "targets": [
+        {
+          "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[1h])) / sum(rate(django_http_requests_total[1h])) / 0.001",
+          "legendFormat": "burn rate 1h",
+          "refId": "A"
+        }
+      ],
+      "title": "Burn Rate (1h window)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "yellow", "value": 3 },
+              { "color": "red",    "value": 14 }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "id": 4,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+      "targets": [
+        {
+          "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[6h])) / sum(rate(django_http_requests_total[6h])) / 0.001",
+          "legendFormat": "burn rate 6h",
+          "refId": "A"
+        }
+      ],
+      "title": "Burn Rate (6h window)",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 },
+      "id": 10,
+      "title": "Burn Rate Over Time",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "custom": { "lineWidth": 2 } },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "fast burn threshold (14x)" },
+            "properties": [{ "id": "custom.lineStyle", "value": { "fill": "dash" } }, { "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "slow burn threshold (3x)" },
+            "properties": [{ "id": "custom.lineStyle", "value": { "fill": "dash" } }, { "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } }]
+          }
+        ]
+      },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 7 },
+      "id": 5,
+      "targets": [
+        {
+          "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[1h])) / sum(rate(django_http_requests_total[1h])) / 0.001",
+          "legendFormat": "burn rate 1h",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[6h])) / sum(rate(django_http_requests_total[6h])) / 0.001",
+          "legendFormat": "burn rate 6h",
+          "refId": "B"
+        },
+        {
+          "expr": "vector(14)",
+          "legendFormat": "fast burn threshold (14x)",
+          "refId": "C"
+        },
+        {
+          "expr": "vector(3)",
+          "legendFormat": "slow burn threshold (3x)",
+          "refId": "D"
+        }
+      ],
+      "title": "Burn Rate Trend (1h and 6h) vs Thresholds",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 16 },
+      "id": 20,
+      "title": "Error Budget Remaining Over Time",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": { "lineWidth": 2 },
+          "thresholds": {
+            "steps": [
+              { "color": "red",    "value": null },
+              { "color": "yellow", "value": 0.25 },
+              { "color": "green",  "value": 0.5 }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 17 },
+      "id": 6,
+      "options": { "thresholdsStyle": { "mode": "area" } },
+      "targets": [
+        {
+          "expr": "1 - (sum(increase(django_http_requests_total{status=~\"5..\"}[$__range])) / sum(increase(django_http_requests_total[$__range]))) / 0.001",
+          "legendFormat": "error budget remaining",
+          "refId": "A"
+        }
+      ],
+      "title": "Error Budget Remaining (in selected time range)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 26 },
+      "id": 30,
+      "title": "Per-Tenant SLO Breakdown",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit" },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 27 },
+      "id": 7,
+      "targets": [
+        {
+          "expr": "1 - sum by (tenant_id) (rate(django_http_requests_total{status=~\"5..\"}[1h])) / sum by (tenant_id) (rate(django_http_requests_total[1h]))",
+          "legendFormat": "{{tenant_id}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Availability by Tenant (1h)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 27 },
+      "id": 8,
+      "targets": [
+        {
+          "expr": "sum by (tenant_id) (rate(django_http_requests_total{status=~\"5..\"}[1h])) / sum by (tenant_id) (rate(django_http_requests_total[1h])) / 0.001",
+          "legendFormat": "{{tenant_id}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Burn Rate by Tenant (1h)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 35 },
+      "id": 40,
+      "title": "Active SLO Alerts",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 36 },
+      "id": 9,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "showThresholdLabels": false },
+      "targets": [
+        {
+          "expr": "ALERTS{alertname=~\"SLO.*\", alertstate=\"firing\"}",
+          "legendFormat": "{{alertname}} — {{severity}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Firing SLO Alerts",
+      "type": "stat"
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 38,
+  "tags": ["slo", "error-budget", "production"],
+  "templating": { "list": [] },
+  "time": { "from": "now-30d", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "SLO — Error Budget",
+  "uid": "slo-error-budget",
+  "version": 1
+}

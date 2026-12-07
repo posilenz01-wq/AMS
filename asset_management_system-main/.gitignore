@@ -1,0 +1,49 @@
+venv/*
+.venv/*
+site/*
+app/*
+*/**/.DS_Store
+.DS_Store
+backend/.env_docker
+backend/env
+.qa.env
+backend/first_init.marker
+asset_management_system.code-workspace
+.vscode/*
+.terraform/
+node_modules/
+Infrastructure/IaC/terraform/terraform.tfstate
+Infrastructure/IaC/terraform/terraform.tfstate.*# Secrets
+**/secrets/*-secrets.yaml
+!**/secrets/secret-provider-class-*.yaml
+**/secrets/test-pod-*.yaml
+# Environment files
+**/.env
+**/.env.local
+azure-credentials.json
+ams-product-crdentials.json
+# Terraform sensitive
+**/*.tfvars
+!**/*.tfvars.example
+.claude/settings.local.json
+# TLS/SSL Certificates (managed by cert-manager in K8s)
+**/nginx/certs/
+*.crt
+*.key
+*.pem
+*.p12
+*.pfx
+tls-san.cnf
+**/*.key, **/*.pem, **/tls.crt
+
+# Standalone mosquitto broker (docker-compose.admin.yml) — runtime state/secrets
+mosquitto/config/dynamic-security.json*
+mosquitto/secrets/
+mosquitto/bench/results/
+mosquitto/.env
+
+# Standalone rabbitmq broker (docker-compose.admin.yml) — runtime secrets
+rabbitmq/.env
+
+*.tar
+*.tar.gz

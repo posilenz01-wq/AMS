@@ -1,0 +1,396 @@
+# =============================================================================
+# Authentik Identity Provider — On-Premises Environment
+# Namespace  : onprem
+# StorageClass: local-path  (RKE2 built-in, replaces Azure default)
+#
+# Shared infrastructure (same PostgreSQL + Redis as backend):
+#   - postgres-service:5432   → database-secret (asset_admin / postgres)
+#   - redis-service:6379      → no auth (redis-secret has no password key)
+#
+# Authentik uses its own isolated DB: "authentik"
+#   (backend uses "asset_management_admin" — no collision)
+# Redis DB index 1:
+#   DB 0 = Django cache, DB 3 = Celery broker, DB 4 = Celery result → DB 1 is free
+#
+# Secrets required (pre-created):
+#   - authentik-secret   (AUTHENTIK_SECRET_KEY, AUTHENTIK_COOKIE_DOMAIN)
+#   - database-secret    (username, password)  ← same as backend, no separate postgres-secret needed
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Server Deployment — handles HTTP requests, admin UI, OAuth/OIDC flows
+# -----------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: authentik-server-deployment
+  namespace: onprem
+  labels:
+    app: authentik
+    component: server
+    version: v1
+    environment: onprem
+    app.kubernetes.io/name: onprem-system
+    app.kubernetes.io/component: identity-provider
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: authentik
+      component: server
+  template:
+    metadata:
+      labels:
+        app: authentik
+        component: server
+        version: v1
+    spec:
+      initContainers:
+      - name: wait-for-postgres
+        image: busybox:1.35
+        command: ['sh', '-c', 'until nc -z postgres-service 5432; do echo "waiting for postgres..."; sleep 2; done; echo "postgres ready"']
+      - name: wait-for-redis
+        image: busybox:1.35
+        command: ['sh', '-c', 'until nc -z redis-service 6379; do echo "waiting for redis..."; sleep 2; done; echo "redis ready"']
+      # Creates the "authentik" database on the shared postgres if it doesn't exist.
+      # Uses the same asset_admin credentials as the backend — idempotent, safe to re-run.
+      #
+      # NOTE on shell compatibility:
+      #   Alpine's /bin/sh is dash, not bash. Complex &&/|| pipelines with \
+      #   line-continuations cause dash syntax errors (exit code 2). This script
+      #   deliberately uses plain if/else with no \ continuations so it runs
+      #   correctly under both dash and bash.
+      - name: create-authentik-db
+        image: postgres:15-alpine
+        env:
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        command:
+        - sh
+        - -c
+        - |
+          set -e
+          echo "Verifying PostgreSQL connection..."
+          psql -h postgres-service -U "$PGUSER" -d asset_management_admin -c "SELECT 1" > /dev/null
+          echo "Connection OK."
+          DB_EXISTS=$(psql -h postgres-service -U "$PGUSER" -d asset_management_admin -tAc "SELECT COUNT(*) FROM pg_database WHERE datname='authentik'")
+          if [ "$DB_EXISTS" = "0" ]; then
+            echo "Creating 'authentik' database..."
+            psql -h postgres-service -U "$PGUSER" -d asset_management_admin -c "CREATE DATABASE authentik;"
+            psql -h postgres-service -U "$PGUSER" -d asset_management_admin -c "GRANT ALL PRIVILEGES ON DATABASE authentik TO $PGUSER;"
+            echo "'authentik' DB created successfully."
+          else
+            echo "'authentik' DB already exists — skipping."
+          fi
+      containers:
+      - name: authentik-server
+        image: ghcr.io/goauthentik/server:2026.5.3
+        args: ["server"]
+        ports:
+        - containerPort: 9000
+          name: http
+        - containerPort: 9443
+          name: https
+        - containerPort: 9300
+          name: metrics
+        env:
+        - name: AUTHENTIK_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: authentik-secret
+              key: AUTHENTIK_SECRET_KEY
+        - name: AUTHENTIK_POSTGRESQL__HOST
+          value: "postgres-service"
+        - name: AUTHENTIK_POSTGRESQL__PORT
+          value: "5432"
+        - name: AUTHENTIK_POSTGRESQL__NAME
+          value: "authentik"              # isolated DB — backend uses asset_management_admin
+        - name: AUTHENTIK_POSTGRESQL__USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret      # shared with backend — asset_admin user
+              key: username
+        - name: AUTHENTIK_POSTGRESQL__PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret      # shared with backend
+              key: password
+        - name: AUTHENTIK_REDIS__HOST
+          value: "redis-service"
+        - name: AUTHENTIK_REDIS__PORT
+          value: "6379"
+        - name: AUTHENTIK_REDIS__DB
+          value: "1"                     # DB 0=Django cache, DB 3=Celery broker, DB 4=Celery result → DB 1 is free
+        # No AUTHENTIK_REDIS__PASSWORD — redis-secret has no password (unauthenticated Redis)
+        - name: AUTHENTIK_ERROR_REPORTING__ENABLED
+          value: "false"
+        - name: AUTHENTIK_DISABLE_UPDATE_CHECK
+          value: "true"
+        - name: AUTHENTIK_LOG_LEVEL
+          value: "info"
+        - name: AUTHENTIK_COOKIE_DOMAIN
+          valueFrom:
+            secretKeyRef:
+              name: authentik-secret
+              key: AUTHENTIK_COOKIE_DOMAIN
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "200m"
+          limits:
+            memory: "1536Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /-/health/live/
+            port: 9000
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          successThreshold: 1
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /-/health/ready/
+            port: 9000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+        volumeMounts:
+        - name: authentik-media
+          mountPath: /media
+        - name: authentik-certs
+          mountPath: /certs
+        - name: authentik-blueprints
+          mountPath: /blueprints/custom
+          readOnly: true
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: authentik-media
+        persistentVolumeClaim:
+          claimName: authentik-media-pvc
+      - name: authentik-certs
+        emptyDir: {}
+      - name: authentik-blueprints
+        configMap:
+          name: authentik-blueprints
+      securityContext:
+        fsGroup: 1000
+
+---
+# -----------------------------------------------------------------------------
+# Worker Deployment — background tasks: email, flows, LDAP sync, blueprints
+# -----------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: authentik-worker-deployment
+  namespace: onprem
+  labels:
+    app: authentik
+    component: worker
+    version: v1
+    environment: onprem
+    app.kubernetes.io/name: onprem-system
+    app.kubernetes.io/component: identity-provider
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: authentik
+      component: worker
+  template:
+    metadata:
+      labels:
+        app: authentik
+        component: worker
+        version: v1
+    spec:
+      initContainers:
+      - name: wait-for-postgres
+        image: busybox:1.35
+        command: ['sh', '-c', 'until nc -z postgres-service 5432; do echo "waiting for postgres..."; sleep 2; done; echo "postgres ready"']
+      - name: wait-for-redis
+        image: busybox:1.35
+        command: ['sh', '-c', 'until nc -z redis-service 6379; do echo "waiting for redis..."; sleep 2; done; echo "redis ready"']
+      # Worker waits for the server to complete DB migrations before processing tasks
+      - name: wait-for-authentik-server
+        image: busybox:1.35
+        command: ['sh', '-c', 'until nc -z authentik-service 9000; do echo "waiting for authentik server to finish migrations..."; sleep 3; done; echo "authentik server ready"']
+      containers:
+      - name: authentik-worker
+        image: ghcr.io/goauthentik/server:2026.5.3
+        args: ["worker"]
+        env:
+        - name: AUTHENTIK_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: authentik-secret
+              key: AUTHENTIK_SECRET_KEY
+        - name: AUTHENTIK_POSTGRESQL__HOST
+          value: "postgres-service"
+        - name: AUTHENTIK_POSTGRESQL__PORT
+          value: "5432"
+        - name: AUTHENTIK_POSTGRESQL__NAME
+          value: "authentik"              # isolated DB — backend uses asset_management_admin
+        - name: AUTHENTIK_POSTGRESQL__USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret      # shared with backend — asset_admin user
+              key: username
+        - name: AUTHENTIK_POSTGRESQL__PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret      # shared with backend
+              key: password
+        - name: AUTHENTIK_REDIS__HOST
+          value: "redis-service"
+        - name: AUTHENTIK_REDIS__PORT
+          value: "6379"
+        - name: AUTHENTIK_REDIS__DB
+          value: "1"                     # DB 0=Django cache, DB 3=Celery broker, DB 4=Celery result → DB 1 is free
+        # No AUTHENTIK_REDIS__PASSWORD — redis-secret has no password (unauthenticated Redis)
+        - name: AUTHENTIK_ERROR_REPORTING__ENABLED
+          value: "false"
+        - name: AUTHENTIK_DISABLE_UPDATE_CHECK
+          value: "true"
+        - name: AUTHENTIK_LOG_LEVEL
+          value: "info"
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+          limits:
+            memory: "768Mi"
+            cpu: "250m"
+        volumeMounts:
+        - name: authentik-media
+          mountPath: /media
+        - name: authentik-certs
+          mountPath: /certs
+        - name: authentik-blueprints
+          mountPath: /blueprints/custom
+          readOnly: true
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: authentik-media
+        persistentVolumeClaim:
+          claimName: authentik-media-pvc
+      - name: authentik-certs
+        emptyDir: {}
+      - name: authentik-blueprints
+        configMap:
+          name: authentik-blueprints
+      securityContext:
+        fsGroup: 1000
+
+---
+# -----------------------------------------------------------------------------
+# Service — ClusterIP, exposed externally via Nginx Ingress
+# -----------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: authentik-service
+  namespace: onprem
+  labels:
+    app: authentik
+    component: server
+    environment: onprem
+spec:
+  type: ClusterIP
+  ports:
+  - port: 9000
+    targetPort: 9000
+    protocol: TCP
+    name: http
+  - port: 9443
+    targetPort: 9443
+    protocol: TCP
+    name: https
+  selector:
+    app: authentik
+    component: server
+
+---
+# -----------------------------------------------------------------------------
+# Blueprint — set brand domain to public hostname on first boot.
+# Authentik auto-applies every YAML file found under /blueprints/custom/.
+# This replaces the default "authentik-default" brand with the real domain so
+# login flows generate correct redirects and session cookies.
+# -----------------------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authentik-blueprints
+  namespace: onprem
+  labels:
+    app: authentik
+    component: identity-provider
+    environment: onprem
+data:
+  brand.yaml: |
+    version: 1
+    metadata:
+      name: Configure onprem brand domain
+    entries:
+      - model: authentik_brands.brand
+        state: present
+        identifiers:
+          default: true
+        attrs:
+          domain: gwconprem.duckdns.org
+          default: true
+          branding_title: "Voyage AMS"
+
+---
+# -----------------------------------------------------------------------------
+# PersistentVolumeClaim — media files, blueprints, custom icons
+# StorageClass: local-path (RKE2)
+# -----------------------------------------------------------------------------
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: authentik-media-pvc
+  namespace: onprem
+  labels:
+    app: authentik
+    component: identity-provider
+    environment: onprem
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi

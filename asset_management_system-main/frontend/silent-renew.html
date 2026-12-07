@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>Silent Renew</title>
+  </head>
+  <body>
+    <script type="module">
+      // oidc-client-ts loads this page in a hidden iframe to silently renew
+      // the Authentik OIDC session. The library posts the result back to the
+      // parent window via postMessage. We just need to trigger the callback.
+      //
+      // Registered as a real Vite build input (see vite.config.ts) — public/
+      // files are copied verbatim and can't resolve bare module specifiers.
+      import { UserManager } from 'oidc-client-ts';
+      const mgr = new UserManager({
+        authority: import.meta.env.VITE_AUTHENTIK_AUTHORITY || '',
+        client_id: import.meta.env.VITE_AUTHENTIK_CLIENT_ID || '',
+      });
+      mgr.signinSilentCallback().catch((err) => {
+        console.error('[silent-renew] signinSilentCallback error:', err);
+      });
+    </script>
+  </body>
+</html>

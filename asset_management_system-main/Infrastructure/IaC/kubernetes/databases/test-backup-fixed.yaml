@@ -1,0 +1,63 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-backup-test-fixed
+  namespace: production
+  labels:
+    app: postgres-backup
+    type: test
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 1800  # 30 minutes timeout
+  template:
+    metadata:
+      labels:
+        app: postgres-backup
+        type: test
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: postgres-backup
+        image: postgres:15-alpine
+        command: ["/bin/sh"]
+        args: ["/scripts/backup.sh"]
+        env:
+        - name: POSTGRES_HOST
+          value: "postgres-service"
+        - name: POSTGRES_DB
+          value: "asset_management"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: AZURE_STORAGE_ACCOUNT
+          valueFrom:
+            secretKeyRef:
+              name: azure-storage-secret
+              key: storage-account
+        - name: AZURE_STORAGE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: azure-storage-secret
+              key: storage-key
+        volumeMounts:
+        - name: backup-script
+          mountPath: /scripts
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+      volumes:
+      - name: backup-script
+        configMap:
+          name: postgres-backup-script
+          defaultMode: 0755

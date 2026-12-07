@@ -1,0 +1,198 @@
+<!-- Stats Card Component -->
+<div class="bg-white rounded-lg shadow-md p-4 border-l-4 border-blue-500" data-component="stats-card" data-color="blue">
+  <div class="flex justify-between items-start">
+    <div>
+      <p class="text-sm font-medium text-gray-500" data-prop="title">New Assets</p>
+      <div class="mt-1 flex items-baseline">
+        <h3 class="text-2xl font-semibold text-gray-900" data-prop="value">125</h3>
+        <p class="ml-2 flex items-baseline text-sm font-medium text-green-600" data-prop="change" data-change-type="increase">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+          </svg>
+          <span class="ml-1">12%</span>
+        </p>
+      </div>
+      <p class="mt-1 text-xs text-gray-500">from previous month</p>
+    </div>
+    <div class="p-2 bg-blue-100 rounded-md" data-prop="icon-container">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" data-prop="icon">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+      </svg>
+    </div>
+  </div>
+</div>
+
+<!-- Stats Card Variants -->
+<div class="hidden">
+  <!-- Blue Variant (Default) -->
+  <div class="bg-white rounded-lg shadow-md p-4 border-l-4 border-blue-500" data-color="blue">
+    <div class="p-2 bg-blue-100 rounded-md">
+      <svg class="h-6 w-6 text-blue-500"></svg>
+    </div>
+    <p class="text-green-600" data-change-type="increase">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+      </svg>
+    </p>
+  </div>
+  
+  <!-- Green Variant -->
+  <div class="bg-white rounded-lg shadow-md p-4 border-l-4 border-green-500" data-color="green">
+    <div class="p-2 bg-green-100 rounded-md">
+      <svg class="h-6 w-6 text-green-500"></svg>
+    </div>
+    <p class="text-green-600" data-change-type="increase">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+      </svg>
+    </p>
+  </div>
+  
+  <!-- Indigo Variant -->
+  <div class="bg-white rounded-lg shadow-md p-4 border-l-4 border-indigo-500" data-color="indigo">
+    <div class="p-2 bg-indigo-100 rounded-md">
+      <svg class="h-6 w-6 text-indigo-500"></svg>
+    </div>
+    <p class="text-green-600" data-change-type="increase">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+      </svg>
+    </p>
+  </div>
+  
+  <!-- Yellow Variant -->
+  <div class="bg-white rounded-lg shadow-md p-4 border-l-4 border-yellow-500" data-color="yellow">
+    <div class="p-2 bg-yellow-100 rounded-md">
+      <svg class="h-6 w-6 text-yellow-500"></svg>
+    </div>
+    <p class="text-green-600" data-change-type="increase">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+      </svg>
+    </p>
+  </div>
+  
+  <!-- Red Variant -->
+  <div class="bg-white rounded-lg shadow-md p-4 border-l-4 border-red-500" data-color="red">
+    <div class="p-2 bg-red-100 rounded-md">
+      <svg class="h-6 w-6 text-red-500"></svg>
+    </div>
+    <p class="text-red-600" data-change-type="decrease">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+      </svg>
+    </p>
+  </div>
+  
+  <!-- Gray Variant -->
+  <div class="bg-white rounded-lg shadow-md p-4 border-l-4 border-gray-500" data-color="gray">
+    <div class="p-2 bg-gray-100 rounded-md">
+      <svg class="h-6 w-6 text-gray-500"></svg>
+    </div>
+    <p class="text-gray-600" data-change-type="neutral">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4" />
+      </svg>
+    </p>
+  </div>
+</div>
+
+<script>
+  // This would be converted to React component logic
+  function updateStatsCard(card, color, changeType) {
+    const colorClasses = {
+      'blue': {
+        border: 'border-blue-500',
+        bg: 'bg-blue-100',
+        text: 'text-blue-500'
+      },
+      'green': {
+        border: 'border-green-500',
+        bg: 'bg-green-100',
+        text: 'text-green-500'
+      },
+      'indigo': {
+        border: 'border-indigo-500',
+        bg: 'bg-indigo-100',
+        text: 'text-indigo-500'
+      },
+      'yellow': {
+        border: 'border-yellow-500',
+        bg: 'bg-yellow-100',
+        text: 'text-yellow-500'
+      },
+      'red': {
+        border: 'border-red-500',
+        bg: 'bg-red-100',
+        text: 'text-red-500'
+      },
+      'gray': {
+        border: 'border-gray-500',
+        bg: 'bg-gray-100',
+        text: 'text-gray-500'
+      }
+    };
+    
+    const changeTypeClasses = {
+      'increase': {
+        text: 'text-green-600',
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+              </svg>`
+      },
+      'decrease': {
+        text: 'text-red-600',
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+              </svg>`
+      },
+      'neutral': {
+        text: 'text-gray-600',
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4" />
+              </svg>`
+      }
+    };
+    
+    // Update color
+    if (color && colorClasses[color]) {
+      // Update border color
+      card.classList.remove('border-blue-500', 'border-green-500', 'border-indigo-500', 'border-yellow-500', 'border-red-500', 'border-gray-500');
+      card.classList.add(colorClasses[color].border);
+      
+      // Update icon container background
+      const iconContainer = card.querySelector('[data-prop="icon-container"]');
+      if (iconContainer) {
+        iconContainer.classList.remove('bg-blue-100', 'bg-green-100', 'bg-indigo-100', 'bg-yellow-100', 'bg-red-100', 'bg-gray-100');
+        iconContainer.classList.add(colorClasses[color].bg);
+      }
+      
+      // Update icon color
+      const icon = card.querySelector('[data-prop="icon"]');
+      if (icon) {
+        icon.classList.remove('text-blue-500', 'text-green-500', 'text-indigo-500', 'text-yellow-500', 'text-red-500', 'text-gray-500');
+        icon.classList.add(colorClasses[color].text);
+      }
+      
+      card.setAttribute('data-color', color);
+    }
+    
+    // Update change type
+    if (changeType && changeTypeClasses[changeType]) {
+      const changeElement = card.querySelector('[data-prop="change"]');
+      if (changeElement) {
+        // Update text color
+        changeElement.classList.remove('text-green-600', 'text-red-600', 'text-gray-600');
+        changeElement.classList.add(changeTypeClasses[changeType].text);
+        
+        // Update icon
+        const iconContainer = changeElement.querySelector('svg').parentNode;
+        if (iconContainer) {
+          iconContainer.innerHTML = changeTypeClasses[changeType].icon;
+        }
+        
+        changeElement.setAttribute('data-change-type', changeType);
+      }
+    }
+  }
+</script>

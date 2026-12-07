@@ -1,0 +1,1 @@
+# Tests package for the assets app. Sub-modules live in this directory.

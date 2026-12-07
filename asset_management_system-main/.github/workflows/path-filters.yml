@@ -1,0 +1,111 @@
+# Path filters configuration for reusable workflows
+# This file can be referenced by multiple workflows for consistency
+
+name: Path Filters Configuration
+
+# This is a reusable configuration that can be imported
+# Usage: Include this in your workflow with:
+# uses: ./.github/workflows/path-filters.yml
+
+on:
+  workflow_call:
+    outputs:
+      frontend-changed:
+        description: "Frontend files changed"
+        value: ${{ jobs.detect-changes.outputs.frontend-changed }}
+      admin-frontend-changed:
+        description: "Admin Frontend files changed"
+        value: ${{ jobs.detect-changes.outputs.admin-frontend-changed }}
+      backend-changed:
+        description: "Backend files changed"
+        value: ${{ jobs.detect-changes.outputs.backend-changed }}
+      infrastructure-changed:
+        description: "Infrastructure files changed"
+        value: ${{ jobs.detect-changes.outputs.infrastructure-changed }}
+      docs-changed:
+        description: "Documentation files changed"
+        value: ${{ jobs.detect-changes.outputs.docs-changed }}
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    name: Detect Changed Files
+    outputs:
+      frontend-changed: ${{ steps.changes.outputs.frontend }}
+      admin-frontend-changed: ${{ steps.changes.outputs.admin-frontend }}
+      backend-changed: ${{ steps.changes.outputs.backend }}
+      infrastructure-changed: ${{ steps.changes.outputs.infrastructure }}
+      docs-changed: ${{ steps.changes.outputs.docs }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changes using paths-filter
+        uses: dorny/paths-filter@v2
+        id: changes
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+              - 'frontend/.env*'
+              - 'frontend/Dockerfile'
+              - 'frontend/package*.json'
+              - 'frontend/vite.config.ts'
+              - 'frontend/tsconfig.json'
+              - 'frontend/index.html'
+            admin-frontend:
+              - 'admin_frontend/**'
+              - 'admin_frontend/.env*'
+              - 'admin_frontend/Dockerfile'
+              - 'admin_frontend/package*.json'
+              - 'admin_frontend/vite.config.ts'
+              - 'admin_frontend/tsconfig.json'
+              - 'admin_frontend/index.html'
+            backend:
+              - 'backend/**'
+              - 'backend/requirements.txt'
+              - 'backend/Dockerfile'
+              - 'backend/manage.py'
+              - 'backend/settings/**'
+              - 'backend/asset_management_system/**'
+            infrastructure:
+              - 'Infrastructure/**'
+              - '.github/workflows/**'
+              - 'docker-compose.yml'
+              - 'Dockerfile'
+              - 'kubernetes/**'
+              - 'terraform/**'
+              - 'helm/**'
+            docs:
+              - 'docs/**'
+              - '*.md'
+              - 'mkdocs.yml'
+              - 'README*'
+
+      - name: Show detected changes
+        run: |
+          echo "=== Change Detection Results ==="
+          echo "Frontend changed: ${{ steps.changes.outputs.frontend }}"
+          echo "Admin Frontend changed: ${{ steps.changes.outputs.admin-frontend }}"
+          echo "Backend changed: ${{ steps.changes.outputs.backend }}"
+          echo "Infrastructure changed: ${{ steps.changes.outputs.infrastructure }}"
+          echo "Docs changed: ${{ steps.changes.outputs.docs }}"
+          echo ""
+          echo "=== Changed Files ==="
+          echo "Frontend files:"
+          echo "${{ steps.changes.outputs.frontend_files }}"
+          echo ""
+          echo "Admin Frontend files:"
+          echo "${{ steps.changes.outputs.admin-frontend_files }}"
+          echo ""
+          echo "Backend files:"
+          echo "${{ steps.changes.outputs.backend_files }}"
+          echo ""
+          echo "Infrastructure files:"
+          echo "${{ steps.changes.outputs.infrastructure_files }}"
+          echo ""
+          echo "Docs files:"
+          echo "${{ steps.changes.outputs.docs_files }}"

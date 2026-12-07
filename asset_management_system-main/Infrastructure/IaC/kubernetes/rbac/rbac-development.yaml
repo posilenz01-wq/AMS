@@ -1,0 +1,80 @@
+# Service Account for asset management system
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: asset-mgmt-service-account
+  namespace: development
+  labels:
+    app.kubernetes.io/name: production-system
+    app.kubernetes.io/component: rbac
+---
+# Role for asset management operations
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: asset-mgmt-role
+  namespace: development
+  labels:
+    app.kubernetes.io/name: production-system
+    app.kubernetes.io/component: rbac
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints", "configmaps", "secrets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "replicasets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create", "patch"]
+---
+# RoleBinding to bind the role to service account
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: asset-mgmt-role-binding
+  namespace: development
+  labels:
+    app.kubernetes.io/name: production-system
+    app.kubernetes.io/component: rbac
+subjects:
+- kind: ServiceAccount
+  name: asset-mgmt-service-account
+  namespace: development
+roleRef:
+  kind: Role
+  name: asset-mgmt-role
+  apiGroup: rbac.authorization.k8s.io
+---
+# ClusterRole for cross-namespace operations (if needed)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: asset-mgmt-cluster-role
+  labels:
+    app.kubernetes.io/name: production-system
+    app.kubernetes.io/component: rbac
+rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["metrics.k8s.io"]
+  resources: ["nodes", "pods"]
+  verbs: ["get", "list"]
+---
+# ClusterRoleBinding for cluster-level permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: asset-mgmt-cluster-role-binding
+  labels:
+    app.kubernetes.io/name: production-system
+    app.kubernetes.io/component: rbac
+subjects:
+- kind: ServiceAccount
+  name: asset-mgmt-service-account
+  namespace: production
+roleRef:
+  kind: ClusterRole
+  name: asset-mgmt-cluster-role
+  apiGroup: rbac.authorization.k8s.io

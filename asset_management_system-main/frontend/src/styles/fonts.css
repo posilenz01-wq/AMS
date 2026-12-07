@@ -1,0 +1,61 @@
+/* Primary Font */
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-Light.otf') format('opentype');
+  font-weight: 300;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-LightItalic.otf') format('opentype');
+  font-weight: 300;
+  font-style: italic;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNovaCond-Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-RegularItalic.otf') format('opentype');
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-Semibold.otf') format('opentype');
+  font-weight: 600;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-SemiboldItalic.otf') format('opentype');
+  font-weight: 600;
+  font-style: italic;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-Bold.otf') format('opentype');
+  font-weight: 700;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-BoldIt.otf') format('opentype');
+  font-weight: 700;
+  font-style: italic;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-Extrabold.otf') format('opentype');
+  font-weight: 800;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'ProximaNova';
+  src: url('fonts/proximanova/EN/ProximaNova-Black.otf') format('opentype');
+  font-weight: 900;
+  font-style: normal;
+}

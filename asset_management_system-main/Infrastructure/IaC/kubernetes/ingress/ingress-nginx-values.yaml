@@ -1,0 +1,57 @@
+controller:
+  replicaCount: 2
+
+  service:
+    type: LoadBalancer
+    ports:
+      http: 80
+      https: 443
+    targetPorts:
+      http: 80
+      https: 443
+
+  ingressClassResource:
+    name: nginx
+    enabled: true
+    default: true
+
+  ingressClass: nginx
+
+  admissionWebhooks:
+    enabled: true
+    patch:
+      enabled: true
+
+  # Expose Prometheus metrics from the ingress controller.
+  # Required for: IngressHigh5xxRate alert and nginx-ingress Grafana dashboard.
+  metrics:
+    enabled: true
+    port: 10254
+    portName: metrics
+    service:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "10254"
+        prometheus.io/path: "/metrics"
+    serviceMonitor:
+      enabled: false  # We use pod annotation discovery, not ServiceMonitor CRDs
+
+  # Expose per-path request metrics (needed for RED dashboard per endpoint)
+  config:
+    enable-access-log-for-default-backend: "true"
+    log-format-escape-json: "true"
+    log-format-upstream: >-
+      {"time":"$time_iso8601","remote_addr":"$remote_addr",
+      "method":"$request_method","uri":"$uri","status":$status,
+      "request_length":$request_length,"bytes_sent":$bytes_sent,
+      "request_time":$request_time,"upstream_response_time":"$upstream_response_time",
+      "ingress":"$ingress_name","service":"$service_name","namespace":"$namespace"}
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

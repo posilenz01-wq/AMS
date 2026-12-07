@@ -1,0 +1,173 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+  log_level: info
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+    tenant_id: production
+
+scrape_configs:
+  # Application pods (production namespace)
+  # Uses JSON pipeline to extract structured fields set by Django's JSON logger.
+  # Labels (indexed, low-cardinality): level, tenant_id, service
+  # Structured metadata (Loki 3.x, non-indexed): trace_id, span_id
+  #   → structured_metadata is queryable and filterable but does not create index entries,
+  #     keeping cardinality low while still allowing Grafana Tempo correlation.
+  - job_name: kubernetes-pods-app
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - production
+    pipeline_stages:
+      # AKS uses containerd (CRI format), not Docker JSON format
+      - cri: {}
+      - json:
+          expressions:
+            level: level
+            tenant_id: tenant_id
+            service: service
+            timestamp: timestamp
+            trace_id: trace_id
+            span_id: span_id
+      - labels:
+          level:
+          tenant_id:
+          service:
+      # trace_id and span_id go to structured_metadata (Loki 3.x feature).
+      # They are attached to each log entry for Tempo correlation without
+      # becoming high-cardinality index labels.
+      - structured_metadata:
+          trace_id: trace_id
+          span_id: span_id
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+          fallback_formats:
+            - RFC3339
+            - '2006-01-02T15:04:05'
+            - '2006-01-02 15:04:05'
+      # Fallback for non-JSON lines (gunicorn boilerplate, startup logs)
+      - match:
+          selector: '{level=""}'
+          stages:
+            - regex:
+                expression: '(?P<level>DEBUG|INFO|WARNING|ERROR|CRITICAL)'
+            - labels:
+                level:
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: __host__
+      - action: replace
+        replacement: $1
+        separator: /
+        source_labels:
+          - __meta_kubernetes_namespace
+          - __meta_kubernetes_pod_name
+        target_label: job
+      - action: replace
+        source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - action: replace
+        source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - action: replace
+        source_labels: [__meta_kubernetes_pod_container_name]
+        target_label: container
+      - replacement: /var/log/pods/*$1/*.log
+        separator: /
+        source_labels:
+          - __meta_kubernetes_pod_uid
+          - __meta_kubernetes_pod_container_name
+        target_label: __path__
+
+  # Observability stack pods
+  - job_name: kubernetes-pods-observability
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - observability
+    pipeline_stages:
+      - cri: {}
+      - json:
+          expressions:
+            level: level
+            logger: logger
+      - labels:
+          level:
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: __host__
+      - action: replace
+        replacement: $1
+        separator: /
+        source_labels:
+          - __meta_kubernetes_namespace
+          - __meta_kubernetes_pod_name
+        target_label: job
+      - action: replace
+        source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - action: replace
+        source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - action: replace
+        source_labels: [__meta_kubernetes_pod_container_name]
+        target_label: container
+      - replacement: /var/log/pods/*$1/*.log
+        separator: /
+        source_labels:
+          - __meta_kubernetes_pod_uid
+          - __meta_kubernetes_pod_container_name
+        target_label: __path__
+
+  # System and ingress pods
+  - job_name: kubernetes-pods-system
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - kube-system
+            - ingress-nginx
+    pipeline_stages:
+      - cri: {}
+      - json:
+          expressions:
+            status: status
+            method: method
+            uri: uri
+            ingress: ingress
+            service: service
+      - labels:
+          ingress:
+          service:
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: __host__
+      - action: replace
+        replacement: $1
+        separator: /
+        source_labels:
+          - __meta_kubernetes_namespace
+          - __meta_kubernetes_pod_name
+        target_label: job
+      - action: replace
+        source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - action: replace
+        source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - action: replace
+        source_labels: [__meta_kubernetes_pod_container_name]
+        target_label: container
+      - replacement: /var/log/pods/*$1/*.log
+        separator: /
+        source_labels:
+          - __meta_kubernetes_pod_uid
+          - __meta_kubernetes_pod_container_name
+        target_label: __path__

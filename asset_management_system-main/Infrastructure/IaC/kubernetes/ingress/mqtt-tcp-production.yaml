@@ -1,0 +1,13 @@
+# -----------------------------------------------------------------------------
+# MQTT TCP routing for  Production
+#
+# External :1883 ->  Production/mosquitto-service:1883
+# -----------------------------------------------------------------------------
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tcp-services
+  namespace: ingress-nginx
+data:
+  "1883": "production/mosquitto-service:1883"

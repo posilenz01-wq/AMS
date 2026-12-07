@@ -1,0 +1,94 @@
+.notification {
+  position: relative;
+
+  :global(.MuiBadge-badge) {
+    min-width: 16px;
+    height: 16px;
+    font-size: 10px;
+    padding: 0 4px;
+    line-height: 1;
+    border-radius: 8px;
+  }
+  :global(.MuiBadge-anchorOriginTopRightRectangular) {
+    top: 2px;
+    right: 2px;
+  }
+}
+
+.notificationButton {
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #CA2867;
+  color: #FFFFFF;
+  padding: 8px;
+  box-shadow: none;
+  transition: filter 120ms ease, transform 120ms ease;
+
+  &:hover {
+    filter: brightness(0.95);
+    background-color: #CA2867;
+  }
+}
+
+// Logo section styling - white background badge, flush left, no padding/margin
+.appLogo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #ffffff;
+    border-radius: 8px;
+    margin: 12px 12px 12px 30px;
+    img {
+        display: block;
+    }
+}
+
+.headerNavMenu{
+    display: flex;
+    li{
+        display: flex;
+        align-items: center;
+        margin: 0px 10px;
+    }
+
+    // Ensure all buttons and icons are white on primary background
+    button, a {
+        color: white !important;
+    }
+
+    button svg, a svg {
+        color: white !important;
+    }
+
+    // Override MUI button styles for white appearance
+    :global(.MuiButton-outlined) {
+        border-color: rgba(255, 255, 255, 0.5) !important;
+        color: white !important;
+        
+        &:hover {
+            border-color: white !important;
+            background-color: rgba(255, 255, 255, 0.1) !important;
+        }
+    }
+
+    :global(.MuiIconButton-root) {
+        color: white !important;
+    }
+
+    :global(.MuiBadge-badge) {
+        color: white !important;
+    }
+}
+
+.help {
+    display: flex;
+    align-items: center;
+    
+    img {
+        filter: brightness(0) invert(1); // Make help icon white
+    }
+}

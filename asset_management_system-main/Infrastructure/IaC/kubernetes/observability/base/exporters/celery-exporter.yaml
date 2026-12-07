@@ -1,0 +1,77 @@
+---
+# Celery Exporter — exposes Celery task metrics to Prometheus via Redis broker.
+# Provides: queue depth, task success/failure/retry rates, task execution duration.
+# Required for: CeleryQueueBacklog, CeleryWorkerDown alerts.
+#
+# Uses danihodovic/celery-exporter which connects to the same Redis broker
+# that Celery workers use, so no changes to worker pods are needed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-exporter
+  namespace: observability
+  labels:
+    app: celery-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: celery-exporter
+  template:
+    metadata:
+      labels:
+        app: celery-exporter
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9808"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: celery-exporter
+          image: danihodovic/celery-exporter:0.10.2
+          args:
+            - --broker-url=$(CELERY_BROKER_URL)
+            - --port=9808
+          env:
+            - name: CELERY_BROKER_URL
+              # Default points to production. Overridden per-environment via Kustomize overlay patch.
+              # UAT:        redis://redis-service.uat.svc.cluster.local:6379/3
+              # Production: redis://redis-service.production.svc.cluster.local:6379/3
+              value: "redis://redis-service.production.svc.cluster.local:6379/3"
+          ports:
+            - containerPort: 9808
+              name: metrics
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              cpu: 200m
+              memory: 1Gi  # Raised from 512Mi — exporter buffers a large event backlog from Redis on startup
+          livenessProbe:
+            httpGet:
+              # v0.10.2 does not have /healthz — only /metrics is exposed.
+              path: /metrics
+              port: 9808
+            initialDelaySeconds: 60   # Give time to drain Redis event backlog before probing
+            periodSeconds: 30
+            timeoutSeconds: 10        # Raised from 1s — process can be busy during backlog drain
+            failureThreshold: 5       # Allow up to 150s of unresponsiveness before killing
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: celery-exporter
+  namespace: observability
+  labels:
+    app: celery-exporter
+spec:
+  type: ClusterIP
+  ports:
+    - port: 9808
+      targetPort: 9808
+      protocol: TCP
+      name: metrics
+  selector:
+    app: celery-exporter

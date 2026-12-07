@@ -1,0 +1,323 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: observability
+
+resources:
+  - ../../base
+
+patches:
+
+  # ------------------------------------------------------------
+  # Namespace
+  # ------------------------------------------------------------
+  - patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: observability
+        labels:
+          environment: onprem
+    target:
+      kind: Namespace
+      name: observability
+
+
+  # ------------------------------------------------------------
+  # Redis Exporter
+  # Redis is running in namespace: onprem
+  # ------------------------------------------------------------
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: redis-exporter
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: redis-exporter
+                env:
+                  - name: REDIS_ADDR
+                    value: "redis://redis-service.onprem.svc.cluster.local:6379"
+    target:
+      kind: Deployment
+      name: redis-exporter
+
+
+  # ------------------------------------------------------------
+  # Celery Exporter
+  # Uses Redis DB 3, same as existing on-prem Celery
+  # ------------------------------------------------------------
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: celery-exporter
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: celery-exporter
+                env:
+                  - name: CELERY_BROKER_URL
+                    value: "redis://redis-service.onprem.svc.cluster.local:6379/3"
+    target:
+      kind: Deployment
+      name: celery-exporter
+
+
+  # ------------------------------------------------------------
+  # Prometheus sizing for single-node bare-metal
+  # ------------------------------------------------------------
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: prometheus
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: prometheus
+                args:
+                  - '--config.file=/etc/prometheus/prometheus.yml'
+                  - '--storage.tsdb.path=/prometheus'
+                  - '--storage.tsdb.retention.time=7d'
+                  - '--storage.tsdb.retention.size=10GB'
+                  - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+                  - '--web.console.templates=/usr/share/prometheus/consoles'
+                  - '--web.enable-lifecycle'
+                  - '--web.enable-admin-api'
+                resources:
+                  requests:
+                    cpu: 250m
+                    memory: 1Gi
+                  limits:
+                    cpu: 1000m
+                    memory: 2Gi
+    target:
+      kind: Deployment
+      name: prometheus
+
+
+  # ============================================================
+  # ON-PREM STORAGE
+  # ============================================================
+
+  # Alertmanager - 5Gi
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: alertmanager-storage
+        namespace: observability
+      spec:
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 5Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: alertmanager-storage
+
+
+  # Grafana - 10Gi
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: grafana-storage
+        namespace: observability
+      spec:
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 10Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: grafana-storage
+
+
+  # Loki - 15Gi
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: loki-storage
+        namespace: observability
+      spec:
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 15Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: loki-storage
+
+
+  # Prometheus - 15Gi
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: prometheus-storage
+        namespace: observability
+      spec:
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 15Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: prometheus-storage
+
+
+  # Tempo - 10Gi
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: tempo-storage
+        namespace: observability
+      spec:
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 10Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: tempo-storage
+
+
+  # ============================================================
+  # GRAFANA
+  #
+  # Keep normal Grafana mounts:
+  #   /var/lib/grafana
+  #   /etc/grafana/provisioning/datasources
+  #   /etc/grafana/provisioning/dashboards
+  #   /var/lib/grafana/dashboards
+  #
+  # Remove only the AKV Secrets Store CSI mount.
+  # ============================================================
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: grafana
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: grafana
+                volumeMounts:
+                  - mountPath: /mnt/secrets-store
+                    $patch: delete
+            volumes:
+              - name: secrets-store-inline
+                $patch: delete
+    target:
+      kind: Deployment
+      name: grafana
+
+
+  # ============================================================
+  # ALERTMANAGER
+  #
+  # SMTP is not configured yet for on-prem.
+  # Remove SMTP secret environment dependencies.
+  # ============================================================
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: alertmanager
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: alertmanager
+                env:
+                  - name: ALERTMANAGER_SMTP_FROM
+                    $patch: delete
+                  - name: ALERTMANAGER_SMTP_USERNAME
+                    $patch: delete
+                  - name: ALERTMANAGER_SMTP_PASSWORD
+                    $patch: delete
+    target:
+      kind: Deployment
+      name: alertmanager
+
+
+  # ============================================================
+  # INGRESS
+  #
+  # On-prem uses HTTPS + IP:PORT through onprem-tls-proxy.
+  # Remove domain-based ingress inherited from base.
+  # ============================================================
+
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: Ingress
+      name: grafana-ingress
+    patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: grafana-ingress
+
+
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: Ingress
+      name: observability-ingress
+    patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: observability-ingress
+
+
+# ==============================================================
+# Environment-specific ConfigMaps
+# ==============================================================
+
+configMapGenerator:
+
+  - name: prometheus-config
+    namespace: observability
+    behavior: replace
+    files:
+      - prometheus.yml=configs/prometheus.yml
+
+
+  - name: promtail-config
+    namespace: observability
+    behavior: replace
+    files:
+      - promtail.yaml=configs/promtail.yaml
+
+
+  - name: alertmanager-config
+    namespace: observability
+    behavior: replace
+    files:
+      - alertmanager.yml=configs/alertmanager.yml
+      - email-template.tmpl=configs/email-template.tmpl
+
+
+  - name: tempo-config
+    namespace: observability
+    behavior: replace
+    files:
+      - tempo.yaml=configs/tempo.yaml

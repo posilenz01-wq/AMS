@@ -1,0 +1,142 @@
+# Asset Management System - Qatar Central Environment Configuration
+# Use this file to deploy production infrastructure in Qatar Central region
+# Apply with: terraform apply -var-file="terraform.tfvars.qatar-central"
+# Workspace:  terraform workspace new qatar-central
+
+# General Configuration
+resource_prefix = "assetmgmt-qc"
+location        = "Qatar Central"
+environment     = "production"
+
+tags = {
+  Project     = "Asset Management System"
+  Environment = "production"
+  ManagedBy   = "Terraform"
+  Owner       = "DevOps Team"
+  CostCenter  = "IT-Production"
+  Branch      = "main"
+  Criticality = "High"
+  Region      = "Qatar Central"
+}
+
+# Networking Configuration
+# Separate CIDR from East US (10.1.x.x) to allow future VNet peering without conflicts
+vnet_address_space = ["10.2.0.0/16"]
+
+subnet_configs = {
+  "aks-nodes" = {
+    address_prefixes  = ["10.2.1.0/24"]
+    service_endpoints = ["Microsoft.Storage", "Microsoft.KeyVault", "Microsoft.ContainerRegistry"]
+  }
+  "private-endpoints" = {
+    address_prefixes  = ["10.2.2.0/24"]
+    service_endpoints = ["Microsoft.Storage", "Microsoft.KeyVault"]
+  }
+}
+
+# Container Registry Configuration - Qatar Central
+# !! acr_registry_name must be globally unique across all of Azure (not just your subscription)
+# !! ACR names are alphanumeric only, 5-50 chars, no hyphens
+acr_registry_name            = "acrgwcacrqatarcentral"
+acr_sku                      = "Standard"   # Standard only — no Premium encryption complexity
+acr_admin_enabled            = false         # Use managed identity (AcrPull role assigned automatically)
+acr_retention_policy_enabled = true
+acr_retention_policy_days    = 30
+acr_trust_policy_enabled     = false         # Premium SKU only — kept false for Standard
+
+# Geo-replication (Premium SKU only — leave empty for Standard)
+acr_georeplications = []
+
+# Webhook configuration
+acr_webhook_enabled        = false
+acr_webhook_service_uri    = ""
+acr_webhook_scope          = ""
+acr_webhook_actions        = ["push"]
+acr_webhook_custom_headers = {}
+
+# Storage Configuration - Qatar Central
+storage_account_tier             = "Standard"
+storage_prod_replication_type    = "ZRS"    # GRS not available in Qatar Central — ZRS is the recommended alternative
+storage_account_replication_type = "LRS"    # Dev storage
+storage_enable_public_access     = false
+
+# Network access for storage
+storage_allowed_ip_ranges  = []
+storage_allowed_subnet_ids = []
+
+# Soft delete configuration
+storage_blob_soft_delete_retention_days      = 30
+storage_container_soft_delete_retention_days = 30
+storage_file_share_quota_gb                  = 200
+
+# Private endpoint for storage
+storage_enable_private_endpoint = true
+
+# Kubernetes Configuration - Qatar Central
+# Qatar Central ONLY supports LTS plan for versions 1.28–1.31 (AKSLongTermSupport only).
+# Versions 1.32+ support KubernetesOfficial (standard plan) — no Premium tier required.
+# Verified via: az aks get-versions --location qatarcentral --output table
+kubernetes_version = "1.32.10"
+
+# Default node pool
+# Standard_D4s_v3 is NOT allowed in Qatar Central for this subscription (regional SKU restriction).
+# Having DSv3 family quota does NOT mean individual SKUs within that family are permitted.
+# These are two separate Azure checks: quota vs SKU allowlist.
+# Allowed general-purpose sizes in Qatar Central: standard_d15_v2, standard_ds15_v2
+# Using Standard_DS15_v2 — only option with premium storage support (needed for managed-csi PVCs).
+# To get Standard_D4s_v3 unblocked: raise Azure support ticket requesting SKU enablement for Qatar Central.
+aks_node_count          = 1
+aks_node_vm_size        = "Standard_DS15_v2"
+aks_enable_auto_scaling = true
+aks_min_node_count      = 1
+aks_max_node_count      = 3
+aks_max_pods_per_node   = 30
+aks_os_disk_size_gb     = 256
+aks_os_disk_type        = "Managed"
+
+# Network configuration for AKS
+# !! Service CIDR must not overlap with VNet (10.2.0.0/16) or East US (10.0.x / 10.1.x)
+aks_network_plugin = "azure"
+aks_network_policy = "azure"
+aks_dns_service_ip = "10.2.0.10"  # Must be within aks_service_cidr and NOT in VNet address space
+aks_service_cidr   = "10.2.0.0/16"
+aks_outbound_type  = "loadBalancer"
+
+# RBAC configuration
+aks_admin_group_object_ids = []   # Add Azure AD group IDs for admin access
+aks_azure_rbac_enabled     = true
+
+# Add-ons
+aks_log_analytics_workspace_id         = ""
+aks_azure_policy_enabled               = true
+aks_key_vault_secrets_provider_enabled = false
+
+# Maintenance window
+aks_maintenance_window_enabled = true
+aks_maintenance_window_day     = "Sunday"
+aks_maintenance_window_hours   = [2, 3, 4]
+
+# Auto-upgrade
+aks_automatic_channel_upgrade = "stable"
+aks_node_os_channel_upgrade   = "NodeImage"
+
+# Additional application node pool (optional)
+aks_create_app_node_pool = false
+aks_app_node_vm_size     = "Standard_D4s_v3"
+aks_app_node_count       = 2
+aks_app_min_node_count   = 1
+aks_app_max_node_count   = 10
+aks_app_node_taints      = []
+
+# Log Analytics Configuration
+create_log_analytics_workspace = true
+log_analytics_retention_days   = 90
+
+# Key Vault Secrets — do NOT hardcode here
+# Set via environment variables before running terraform apply:
+#   export TF_VAR_database_connection_string="..."
+#   export TF_VAR_redis_connection_string="..."
+#   export TF_VAR_jwt_secret_key="..."
+# database_connection_string = ""
+# redis_connection_string    = ""
+# jwt_secret_key             = ""

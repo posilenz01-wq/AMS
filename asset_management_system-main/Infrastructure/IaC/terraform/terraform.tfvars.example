@@ -1,0 +1,140 @@
+# Asset Management System - Terraform Variables Example
+# Copy this file to terraform.tfvars and customize the values
+
+# General Configuration
+resource_prefix = "assetmgmt-dev"
+location       = "East US"
+environment    = "development"
+
+tags = {
+  Project     = "Asset Management System"
+  Environment = "dev"
+  ManagedBy   = "Terraform"
+  Owner       = "DevOps Team"
+  CostCenter  = "IT"
+}
+
+# Networking Configuration
+vnet_address_space = ["10.0.0.0/16"]
+
+subnet_configs = {
+  "aks-nodes" = {
+    address_prefixes  = ["10.0.1.0/24"]
+    service_endpoints = ["Microsoft.Storage", "Microsoft.KeyVault", "Microsoft.ContainerRegistry"]
+  }
+  "private-endpoints" = {
+    address_prefixes  = ["10.0.2.0/24"]
+    service_endpoints = ["Microsoft.Storage", "Microsoft.KeyVault"]
+  }
+}
+
+# Container Registry Configuration
+acr_sku                      = "Standard"  # Basic, Standard, or Premium
+acr_admin_enabled           = false
+acr_retention_policy_enabled = true
+acr_retention_policy_days   = 7
+acr_trust_policy_enabled    = false
+
+# Geo-replication (Premium SKU only)
+acr_georeplications = [
+  # {
+  #   location                = "West US 2"
+  #   zone_redundancy_enabled = true
+  # }
+]
+
+# Webhook configuration (optional)
+acr_webhook_enabled     = false
+acr_webhook_service_uri = ""
+acr_webhook_scope      = ""
+acr_webhook_actions    = ["push"]
+acr_webhook_custom_headers = {}
+
+# Storage Configuration
+storage_account_tier             = "Standard"  # Standard or Premium
+storage_account_replication_type = "LRS"       # LRS, GRS, RAGRS, ZRS, GZRS, RAGZRS
+storage_enable_public_access     = false
+
+# Network access for storage
+storage_allowed_ip_ranges  = []  # ["203.0.113.0/24"]
+storage_allowed_subnet_ids = []  # Will be populated automatically with AKS subnet
+
+# Soft delete configuration
+storage_blob_soft_delete_retention_days      = 7
+storage_container_soft_delete_retention_days = 7
+storage_file_share_quota_gb                  = 100
+
+# Private endpoint for storage
+storage_enable_private_endpoint = true
+
+# Kubernetes Configuration
+kubernetes_version = "1.28"
+
+# Default node pool configuration
+aks_node_count          = 2
+aks_node_vm_size       = "Standard_D2s_v3"
+aks_enable_auto_scaling = true
+aks_min_node_count     = 1
+aks_max_node_count     = 5
+aks_max_pods_per_node  = 30
+aks_os_disk_size_gb    = 128
+aks_os_disk_type       = "Managed"
+
+# Network configuration for AKS
+aks_network_plugin = "azure"    # azure or kubenet
+aks_network_policy = "azure"    # azure or calico
+aks_dns_service_ip = "10.0.0.10"
+aks_service_cidr   = "10.0.0.0/16"
+aks_outbound_type  = "loadBalancer"
+
+# RBAC configuration
+aks_admin_group_object_ids = []  # ["group-object-id-1", "group-object-id-2"]
+aks_azure_rbac_enabled     = true
+
+# Add-ons
+aks_log_analytics_workspace_id          = ""  # Will use created workspace if empty
+aks_azure_policy_enabled                = true
+aks_key_vault_secrets_provider_enabled  = false
+
+# Maintenance window
+aks_maintenance_window_enabled = true
+aks_maintenance_window_day     = "Sunday"
+aks_maintenance_window_hours   = [2, 3, 4]
+
+# Auto-upgrade configuration
+aks_automatic_channel_upgrade = "stable"    # patch, rapid, node-image, stable, none
+aks_node_os_channel_upgrade   = "NodeImage" # Unmanaged, SecurityPatch, NodeImage, None
+
+# Additional application node pool (optional)
+aks_create_app_node_pool = false
+aks_app_node_vm_size    = "Standard_D4s_v3"
+aks_app_node_count      = 2
+aks_app_min_node_count  = 1
+aks_app_max_node_count  = 10
+aks_app_node_taints     = []  # ["app=backend:NoSchedule"]
+
+# Log Analytics Configuration
+create_log_analytics_workspace = true
+log_analytics_retention_days   = 30
+
+# Environment-specific overrides
+# Uncomment and modify for different environments
+
+# For Production:
+# resource_prefix = "assetmgmt-prod"
+# environment = "prod"
+# aks_node_count = 3
+# aks_min_node_count = 2
+# aks_max_node_count = 10
+# aks_node_vm_size = "Standard_D4s_v3"
+# acr_sku = "Premium"
+# storage_account_replication_type = "GRS"
+# aks_create_app_node_pool = true
+
+# For Staging:
+# resource_prefix = "assetmgmt-staging"
+# environment = "staging"
+# aks_node_count = 2
+# aks_min_node_count = 1
+# aks_max_node_count = 5
+# acr_sku = "Standard"

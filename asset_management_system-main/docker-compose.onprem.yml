@@ -1,0 +1,706 @@
+# =============================================================================
+# AMS On-Premises Docker Compose
+# =============================================================================
+name: ams_onprem
+# Self-hosted stack replacing cloud dependencies:
+#   Auth0        → Authentik  (port 9080 / 9443)
+#   Azure Blob   → MinIO      (port 9000 API, 9001 Console)
+#   Azure KV     → HashiCorp Vault (port 8200)
+#
+# First-time setup:
+#   cp .env.onprem.example .env.onprem   # fill in app-level secrets
+#   mkdir -p media custom-templates
+#   docker compose -f docker-compose.onprem.yml up -d
+#
+# Passwords defined in this file — change all "changeme_*" values before deployment.
+#
+# Post-first-boot checklist:
+#   Vault    → docker logs vault_init_ams_instance
+#               docker exec vault_ams_instance cat /vault/data/vault-init-keys.json
+#               Copy root_token → VAULT_TOKEN in .env.onprem
+#               http://<host>:8200  → vault secrets enable -path=secret kv-v2
+#   MinIO    → http://<host>:9001  → create service account, update AWS_* in .env.onprem
+#   Authentik → http://<host>:9080/if/flow/initial-setup/
+#               Create OIDC provider + application, fill OIDC_* in .env.onprem
+#
+# Re-seal recovery (after Vault container restart):
+#   docker compose -f docker-compose.onprem.yml run --rm vault-init
+# =============================================================================
+
+# =============================================================================
+# Infrastructure credential anchors — edit here, propagated to all services
+# =============================================================================
+
+# Tenant database
+x-postgres-env: &postgres-env
+  POSTGRES_DB: asset_management
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres        # CHANGE BEFORE DEPLOYMENT
+
+# Admin database
+x-admin-postgres-env: &admin-postgres-env
+  POSTGRES_DB: asset_management_admin
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres  # CHANGE BEFORE DEPLOYMENT
+
+# MinIO object storage
+x-minio-creds: &minio-creds
+  MINIO_ROOT_USER: ams_minio
+  MINIO_ROOT_PASSWORD: changeme_minio_password   # CHANGE BEFORE DEPLOYMENT
+
+# Authentik identity provider — shared by server + worker
+x-authentik-env: &authentik-env
+  AUTHENTIK_REDIS__HOST: authentik-redis
+  AUTHENTIK_POSTGRESQL__HOST: authentik-postgresql
+  AUTHENTIK_POSTGRESQL__USER: authentik
+  AUTHENTIK_POSTGRESQL__NAME: authentik
+  AUTHENTIK_POSTGRESQL__PASSWORD: changeme_authentik_db_password  # must match authentik-postgresql service
+  AUTHENTIK_SECRET_KEY: changeme_generate_a_50char_random_secret_key_here  # CHANGE BEFORE DEPLOYMENT
+  AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+  AUTHENTIK_EMAIL__HOST: ""
+  AUTHENTIK_EMAIL__PORT: "587"
+  AUTHENTIK_EMAIL__USERNAME: ""
+  AUTHENTIK_EMAIL__PASSWORD: ""
+  AUTHENTIK_EMAIL__USE_TLS: "true"
+  AUTHENTIK_EMAIL__FROM: authentik@onprem.local
+
+# Infrastructure connection vars injected into all app services (backend / worker / scheduler)
+# These override any matching keys from env_file (.env.onprem)
+x-backend-infra-env: &backend-infra-env
+  # ---- Redis ----
+  REDIS_URL: redis://redis:6379/1
+  CELERY_BROKER_URL: redis://redis:6379/3
+  CELERY_RESULT_BACKEND: redis://redis:6379/3
+  # ---- MinIO / S3 (must match minio service above) ----
+  USE_S3: "true"
+  AWS_S3_ENDPOINT_URL: http://minio:9000
+  # Browser-facing address for presigned URLs (host is part of the request
+  # signature, so this must be what the browser actually connects to, not the
+  # Docker-internal service name above). Change to your real public host/port
+  # for an actual deployment.
+  AWS_S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
+  AWS_S3_REGION_NAME: us-east-1
+  AWS_STORAGE_BUCKET_NAME: ams-assets
+  AWS_ACCESS_KEY_ID: ams_minio
+  AWS_SECRET_ACCESS_KEY: changeme_minio_password
+  INFRA_PROVIDER: onpremise
+services:
+
+  # ===========================================================================
+  # TIER 0 — Core data stores
+  # ===========================================================================
+
+  db:
+    image: postgres:16-alpine
+    container_name: postgres_ams_instance
+    restart: unless-stopped
+    command: >
+      postgres
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c log_min_duration_statement=100
+      -c log_statement=all
+      -c log_duration=on
+    volumes:
+      - pg_onprem_data:/var/lib/postgresql/data/
+    environment:
+      <<: *postgres-env
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ams_user -d asset_management"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - ams_onprem_network
+
+  admin_db:
+    image: postgres:16-alpine
+    container_name: postgres_admin_ams_instance
+    restart: unless-stopped
+    command: >
+      postgres
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c log_min_duration_statement=100
+      -c log_statement=all
+      -c log_duration=on
+    volumes:
+      - pg_admin_onprem_data:/var/lib/postgresql/data/
+    environment:
+      <<: *admin-postgres-env
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ams_admin_user -d asset_management_admin"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - ams_onprem_network
+
+  redis:
+    image: redis:6-alpine
+    container_name: redis_ams_instance
+    restart: unless-stopped
+    volumes:
+      - redis_ams_onprem_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ams_onprem_network
+
+  # ===========================================================================
+  # TIER 1 — New infrastructure services
+  # ===========================================================================
+
+  minio:
+    image: minio/minio:RELEASE.2024-12-13T22-19-12Z
+    container_name: minio_ams_instance
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      <<: *minio-creds
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/ready"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+    networks:
+      - ams_onprem_network
+
+  vault:
+    image: hashicorp/vault:1.18
+    container_name: vault_ams_instance
+    restart: unless-stopped
+    user: root
+    cap_add:
+      - IPC_LOCK
+    entrypoint: >
+      /bin/sh -c "
+        chown -R vault:vault /vault/data &&
+        exec /usr/local/bin/docker-entrypoint.sh server
+      "
+    environment:
+      VAULT_LOCAL_CONFIG: >
+        {
+          "storage": { "file": { "path": "/vault/data" } },
+          "listener": [{ "tcp": { "address": "0.0.0.0:8200", "tls_disable": 1 } }],
+          "ui": true,
+          "disable_mlock": true,
+          "api_addr": "http://vault:8200",
+          "cluster_addr": "http://vault:8201"
+        }
+      VAULT_ADDR: http://127.0.0.1:8200
+    volumes:
+      - vault_data:/vault/data
+      - vault_config:/vault/config
+      # The hashicorp/vault image declares VOLUME /vault/logs and /vault/file.
+      # Bind them to named volumes so Docker does not create anonymous ("hashed")
+      # volumes on every container (re)create. (/vault/file is unused — storage is
+      # the file backend at /vault/data; /vault/logs holds audit device output.)
+      - vault_logs:/vault/logs
+      - vault_file:/vault/file
+    ports:
+      - "8200:8200"
+    healthcheck:
+      # sys/health status codes: 200=active+unsealed, 429=standby, 501=uninitialised, 503=sealed.
+      # wget --spider only passes on 2xx, so we remap the "not-yet-usable but API-up"
+      # states to 204 so the check passes and vault-init can run to init/unseal:
+      #   uninitcode=204 → uninitialised (first boot)
+      #   sealedcode=204 → sealed (every restart — Vault re-seals on boot; without this
+      #                    the check is 503→unhealthy and vault-init's service_healthy
+      #                    gate deadlocks: the container meant to UNSEAL never starts).
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider",
+             "http://127.0.0.1:8200/v1/sys/health?standbyok=true&uninitcode=204&sealedcode=204"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - ams_onprem_network
+
+  authentik-postgresql:
+    image: postgres:16-alpine
+    container_name: postgres_authentik_ams_instance
+    restart: unless-stopped
+    volumes:
+      - authentik_postgresql:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: changeme_authentik_db_password  # must match AUTHENTIK_POSTGRESQL__PASSWORD in x-authentik-env
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - ams_onprem_network
+
+  authentik-redis:
+    image: redis:6-alpine
+    container_name: redis_authentik_ams_instance
+    restart: unless-stopped
+    volumes:
+      - authentik_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ams_onprem_network
+
+  # ===========================================================================
+  # TIER 1b — RFID ingestion pipeline brokers
+  # Replicated from docker-compose.admin.yml (that file's standalone
+  # mosquitto/rabbitmq pair, unrelated to rfid-middleware's own docker-compose.yml
+  # brokers — see mosquitto/README.md and rabbitmq/README.md).
+  # ===========================================================================
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: mosquitto_ams_instance
+    restart: unless-stopped
+    ports:
+      - "1883:1883"   # Plain MQTT, no TLS (by design). Firewall this port off
+                      # before any traffic beyond this host reaches it.
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/secrets:/mosquitto/secrets:ro
+      - mosquitto_onprem_data:/mosquitto/data
+      - mosquitto_onprem_log:/mosquitto/log
+      # Healthcheck password is a directory bind mount, not Compose's file-based
+      # secrets: mechanism — see docker-compose.admin.yml for why (Windows host
+      # file-sharing + chicken-and-egg bootstrap ordering).
+    environment:
+      HEALTHCHECK_MQTT_USER: healthcheck-svc
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    stop_grace_period: 120s
+    healthcheck:
+      # Dedicated low-privilege dynsec user (mosquitto/scripts/bootstrap-dynsec.sh),
+      # scoped to ONLY $SYS/broker/uptime. Password read from the read-only secrets
+      # bind mount, never plaintext in this file or in `environment:`.
+      test: [
+        "CMD-SHELL",
+        "mosquitto_sub -h localhost -p 1883 -u \"$$HEALTHCHECK_MQTT_USER\" -P \"$$(cat /mosquitto/secrets/healthcheck_password.txt)\" -t '$$SYS/broker/uptime' -C 1 -W 8 -i healthcheck-probe || exit 1"
+      ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - ams_onprem_network
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq_ams_instance
+    restart: unless-stopped
+    ports:
+      - "5672:5672"   # AMQP — no TLS (by design, same posture as mosquitto's 1883
+                      # listener). Firewall this off before any traffic beyond
+                      # this host reaches it.
+      - "15672:15672" # Management UI: http://localhost:15672
+    env_file:
+      - ./rabbitmq/.env.onprem
+      # Copy rabbitmq/.env.example.onprem to rabbitmq/.env.onprem (gitignored)
+      # and fill in a real password first. RABBITMQ_DEFAULT_USER/PASS/VHOST are
+      # read directly by the official image's bootstrap entrypoint — never put
+      # credentials in `environment:` in this tracked file. Must match
+      # backend/.env.onprem's RABBITMQ_USERNAME/PASSWORD/VHOST exactly.
+    volumes:
+      - rabbitmq_onprem_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - ams_onprem_network
+
+  # ===========================================================================
+  # TIER 2 — One-shot init containers
+  # ===========================================================================
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: minio_init_ams_instance
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+        mc alias set ams_minio http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
+        echo 'MinIO alias configured'
+      "
+    environment:
+      <<: *minio-creds
+    networks:
+      - ams_onprem_network
+
+  vault-init:
+    image: hashicorp/vault:1.18
+    container_name: vault_init_ams_instance
+    restart: "no"
+    user: root
+    depends_on:
+      vault:
+        condition: service_healthy
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_SKIP_VERIFY: "true"
+    entrypoint: >
+      /bin/sh -c "
+        echo '==> Checking Vault initialisation status...' &&
+        INITIALIZED=$$(vault status -format=json 2>/dev/null | grep -c '\"initialized\": true' || true) &&
+        if [ \"$$INITIALIZED\" = \"0\" ]; then
+          echo '==> Initialising Vault (first run)...' &&
+          vault operator init -key-shares=5 -key-threshold=3 -format=json > /vault/data/vault-init-keys.json &&
+          echo '==> CRITICAL: Copy /vault/data/vault-init-keys.json to secure offline storage NOW';
+        else
+          echo '==> Vault already initialised';
+        fi &&
+        SEALED=$$(vault status -format=json 2>/dev/null | grep -c '\"sealed\": true' || true) &&
+        if [ \"$$SEALED\" != \"0\" ]; then
+          echo '==> Vault is sealed — applying unseal keys...' &&
+          if [ ! -f /vault/data/vault-init-keys.json ]; then
+            echo 'ERROR: Vault sealed but vault-init-keys.json not found. Manual unseal required.' &&
+            exit 1;
+          fi &&
+          KEY1=$$(grep -oE '\"[A-Za-z0-9+/]{40,50}={0,2}\"' /vault/data/vault-init-keys.json | sed -n '1p' | tr -d '\"') &&
+          KEY2=$$(grep -oE '\"[A-Za-z0-9+/]{40,50}={0,2}\"' /vault/data/vault-init-keys.json | sed -n '2p' | tr -d '\"') &&
+          KEY3=$$(grep -oE '\"[A-Za-z0-9+/]{40,50}={0,2}\"' /vault/data/vault-init-keys.json | sed -n '3p' | tr -d '\"') &&
+          if [ -z \"$$KEY1\" ] || [ -z \"$$KEY2\" ] || [ -z \"$$KEY3\" ]; then
+            echo 'ERROR: Failed to extract unseal keys from vault-init-keys.json' &&
+            exit 1;
+          fi &&
+          vault operator unseal $$KEY1 &&
+          vault operator unseal $$KEY2 &&
+          vault operator unseal $$KEY3 &&
+          echo '==> Vault unsealed successfully';
+        else
+          echo '==> Vault is already unsealed';
+        fi &&
+        echo '==> Done. Vault is ready.'
+      "
+    volumes:
+      - vault_data:/vault/data
+      # Same image (hashicorp/vault) declares VOLUME /vault/logs and /vault/file;
+      # bind them so this one-shot container doesn't spawn anonymous volumes too.
+      - vault_logs:/vault/logs
+      - vault_file:/vault/file
+    networks:
+      - ams_onprem_network
+
+  # ===========================================================================
+  # TIER 3 — Authentik identity provider
+  # ===========================================================================
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:2026.5.3
+    container_name: authentik_server_ams_instance
+    restart: unless-stopped
+    command: server
+    environment:
+      <<: *authentik-env
+    depends_on:
+      authentik-postgresql:
+        condition: service_healthy
+      authentik-redis:
+        condition: service_healthy
+    volumes:
+      - ./media:/media
+      - ./custom-templates:/templates
+    ports:
+      # 9080→9000: host port 9080 avoids collision with MinIO on host port 9000
+      - "9080:9000"
+      - "9443:9443"
+    healthcheck:
+      test: ["CMD-SHELL", "ak healthcheck"]
+      interval: 30s
+      timeout: 30s
+      retries: 5
+      start_period: 60s
+    networks:
+      - ams_onprem_network
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:2026.5.3
+    container_name: authentik_worker_ams_instance
+    restart: unless-stopped
+    command: worker
+    user: root
+    environment:
+      <<: *authentik-env
+    depends_on:
+      authentik-postgresql:
+        condition: service_healthy
+      authentik-redis:
+        condition: service_healthy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./media:/media
+      - ./custom-templates:/templates
+    networks:
+      - ams_onprem_network
+
+  # ===========================================================================
+  # TIER 4 — Application services
+  # ===========================================================================
+  # All infra connection vars come from the x-backend-infra-env anchor above.
+  # App-level secrets (Django key, OIDC, email, Vault token) come from .env.onprem.
+  # Note: environment: overrides env_file: for any conflicting key.
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    container_name: backend_ams_instance
+    restart: unless-stopped
+    command: >
+      sh -c "
+        python manage.py runserver 0.0.0.0:8000"
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      admin_db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      authentik-server:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env.onprem
+    environment:
+      <<: *backend-infra-env
+    networks:
+      - ams_onprem_network
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    container_name: worker_ams_instance
+    restart: unless-stopped
+    command: celery -A asset_management_system worker -l info --concurrency=4
+    volumes:
+      - ./backend:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      admin_db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env.onprem
+    environment:
+      <<: *backend-infra-env
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 2G
+        reservations:
+          cpus: "0.1"
+          memory: 512M
+    networks:
+      - ams_onprem_network
+
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    container_name: scheduler_ams_instance
+    restart: unless-stopped
+    command: celery -A asset_management_system beat -l info
+    volumes:
+      - ./backend:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      admin_db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env.onprem
+    environment:
+      <<: *backend-infra-env
+    networks:
+      - ams_onprem_network
+
+  # RFID MQTT -> RabbitMQ producer (rfid-middleware/, a separate service/repo dir
+  # — see rfid-middleware/README.md). Subscribes to the mosquitto broker above and
+  # publishes each reader's raw scan to the rabbitmq broker above, one dedicated
+  # queue per tenant.
+  rfid_middleware:
+    build:
+      context: ./rfid-middleware
+      dockerfile: Dockerfile
+    container_name: rfid_middleware_ams_instance
+    restart: on-failure
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - ./rfid-middleware/.env.onprem
+      # Copy rfid-middleware/.env.example.onprem to rfid-middleware/.env.onprem
+      # first. MQTT_HOST/RABBITMQ_HOST must point at the mosquitto/rabbitmq
+      # services above (matches Infrastructure/IaC/kubernetes/rfid/
+      # rfid-middleware-onprem.yaml). RABBITMQ_VHOST/USERNAME/PASSWORD must
+      # match rabbitmq/.env.onprem's RABBITMQ_DEFAULT_VHOST/USER/PASS.
+      #
+      # KNOWN GAP (same as docker-compose.admin.yml): MQTT_USERNAME/PASSWORD need
+      # a provisioned subscriber identity on the dynsec mosquitto broker — see
+      # mosquitto/scripts/bootstrap-dynsec.sh.
+    volumes:
+      - ./rfid-middleware:/app
+    command: python src/app.py
+    networks:
+      - ams_onprem_network
+
+  # RFID RabbitMQ -> Django consumer (backend/apps/rfid/middleware/async_worker.py).
+  # Consumes rfid_middleware's per-tenant queues directly via the ORM (no HTTP hop)
+  # and writes raw scans into RFIDTransaction. See
+  # apps/rfid/management/commands/consume_rfid_scans.py.
+  rfid_async_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    container_name: rfid_async_worker_ams_instance
+    restart: on-failure
+    command: python manage.py consume_rfid_scans
+    volumes:
+      - ./backend:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      admin_db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env.onprem
+      # RABBITMQ_HOST/PORT/USERNAME/PASSWORD/VHOST (settings/base.py) must point
+      # at the rabbitmq service above and match rabbitmq/.env.onprem's
+      # RABBITMQ_DEFAULT_USER/PASS/VHOST — see backend/.env.example.onprem.
+    environment:
+      <<: *backend-infra-env
+    networks:
+      - ams_onprem_network
+
+  # ===========================================================================
+  # TIER 5 — Frontends
+  # ===========================================================================
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.local
+    container_name: frontend_ams_instance
+    restart: unless-stopped
+    command: npm run dev
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    env_file:
+      - ./frontend/.env.onprem
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./frontend:/app
+      - frontend_nm:/app/node_modules
+    networks:
+      - ams_onprem_network
+
+  admin_frontend:
+    build:
+      context: ./admin_frontend
+      dockerfile: Dockerfile.local
+    container_name: frontend_admin_ams_instance
+    restart: unless-stopped
+    command: npm run dev
+    ports:
+      - "3001:3000"
+    depends_on:
+      - backend
+    env_file:
+      - ./admin_frontend/.env.onprem
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./admin_frontend:/app
+      - admin_frontend_nm:/app/node_modules
+    networks:
+      - ams_onprem_network
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  # App databases — _onprem_ prefix avoids collision with dev compose volumes
+  pg_onprem_data:
+  pg_admin_onprem_data:
+  redis_ams_onprem_data:
+  # RFID ingestion pipeline
+  mosquitto_onprem_data:
+  mosquitto_onprem_log:
+  rabbitmq_onprem_data:
+  # MinIO object storage
+  minio_data:
+  # HashiCorp Vault
+  vault_data:
+  vault_config:
+  vault_logs:
+  vault_file:
+  # Authentik identity provider
+  authentik_postgresql:
+  authentik_redis_data:
+  # Frontend node_modules
+  frontend_nm:
+  admin_frontend_nm:
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  ams_onprem_network:
+    driver: bridge
+    name: ams_onprem_network

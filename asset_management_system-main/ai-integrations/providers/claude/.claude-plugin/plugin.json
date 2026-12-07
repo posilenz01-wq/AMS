@@ -1,0 +1,6 @@
+{
+  "name": "asset-vision",
+  "version": "0.1.0",
+  "description": "Asset Vision: asset, financial and executive agents on top of the Asset Vision MCP server.",
+  "author": { "name": "NeuralRays AI" }
+}

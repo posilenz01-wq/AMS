@@ -1,0 +1,31 @@
+Auth 0 - Login 
+
+User name :posilenz01@gmail.com
+password : posilenz@2026
+
+
+Auth0
+
+domain ID: dev-7xd3ad0vjuqif2rd.us.auth0.com
+
+API Identifier: https://api.assetmanagement.com
+
+Frontend- 
+
+Frontend app client ID: 0jWTRkwaxj8iW4jLXdRGAzRXya0SLEYA
+Client secret : nWjAAsK3yhYbotOHIIb4HDKfNCgSyi2KOT_YLxK4uEnFDNP9m7Dk60jtOP5guCtR
+
+
+backend 
+
+client id:D6zrCWLeNozAMQ5odZpG4sAqcnHljGTN
+client secret: 1b0QCVEzgJXmDJkSFuJ7tXzBzOGuBEaprQT9FXpKFo7sgR5UkAKYyfvAl527sDji
+
+Oraganization
+
+org_id: org_Xq7njL4BMyqnJxH9
+admin userid:auth0|6b16886aaffd5b3c0fee4abb
+admin User: posilenz01@gmail.com
+admin pwd : Posilenz01@2026
+
+posilenz@hotmail.com

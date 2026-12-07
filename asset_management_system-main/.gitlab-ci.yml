@@ -1,0 +1,1970 @@
+# .gitlab-ci.yml
+# CI/CD Pipeline - Asset Management System (GitLab)
+#
+# Environment -> Trigger mapping:
+#   development     <- push to develop branch          (automated)
+#   uat             <- merge / push to main branch     (automated)
+#   production      <- release tag vX.Y.Z              (manual gate, separate Azure subscription)
+#   onpremise       <- push to onpremise-deploy branch (automated, on-prem K8s cluster,
+#                       selective build — only changed components are rebuilt)
+#                   <- release tag opvX.Y.Z             (automated, on-prem K8s cluster,
+#                       full build — ALL images rebuilt regardless of changes, mirrors
+#                       the production tagging strategy; "opv" = on-prem version)
+#
+# GitLab CI/CD variable scoping required:
+#   Scope variables per environment in GitLab Settings -> CI/CD -> Variables:
+#     development: AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID,
+#                  AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP, AZURE_AKS_CLUSTER,
+#                  AZURE_CONTAINER_REGISTRY, VITE_* frontend vars,
+#                  LETSENCRYPT_EMAIL  ← email for Let's Encrypt ACME account
+#     uat:         same variable names, different values (shared subscription as dev)
+#                  LETSENCRYPT_EMAIL
+#     production:  same variable names, production subscription values (separate subscription)
+#                  LETSENCRYPT_EMAIL  ← e.g. sathiyan.s@neuralrays.ai
+#     onpremise:   HARBOR_HOST, HARBOR_PROJECT, HARBOR_USER, HARBOR_PASSWORD,
+#                  (GitLab Shell Runner tag "onprem-shell" must be registered on the VM)
+#                  VITE_API_BASE_URL, VITE_ADMIN_API_BASE_URL,
+#                  VITE_AUTHENTIK_BASE_URL, VITE_AUTHENTIK_APP_SLUG, VITE_AUTHENTIK_CLIENT_ID,
+#                  VITE_ADMIN_AUTHENTIK_APP_SLUG, VITE_ADMIN_AUTHENTIK_CLIENT_ID,
+#                  LETSENCRYPT_EMAIL
+#
+# Auth provider branching (set DEPLOYMENT_MODE in each environment):
+#   cloud      → Auth0   (development / uat / production)
+#   onpremise  → Authentik (onpremise environment)
+#
+# TLS / cert-manager (automatic — no manual steps):
+#   deploy-unified.sh installs cert-manager (v1.14.5) and applies the ClusterIssuer
+#   on every deploy run (idempotent — skipped if already present).
+#   LETSENCRYPT_EMAIL is substituted into cert/cluster-issuer.yaml via envsubst.
+#   To skip (e.g. cluster already healthy): set SKIP_CERT_MANAGER_INSTALL=true.
+
+include:
+  - template: Security/Secret-Detection.gitlab-ci.yml
+
+variables:
+  SECRET_DETECTION_HISTORIC_SCAN: "true"  # 👈 Scans entire git history
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|develop|onpremise-deploy)$/
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^opv\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^dkbv\d+\.\d+\.\d+$/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+stages:
+  - test
+  - build
+  - deploy
+  - cleanup
+
+variables:
+  # Docker configuration (global, not environment-specific)
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: ""
+  DOCKER_HOST: tcp://docker:2375
+  GIT_STRATEGY: clone  # Ensure full clone for tags
+  GIT_DEPTH: 0         # Full history for proper tag checkout
+  # NOTE: Azure variables (AZURE_CONTAINER_REGISTRY, AZURE_RESOURCE_GROUP,
+  # AZURE_AKS_CLUSTER, AZURE_SUBSCRIPTION_ID) are NOT defined here.
+  # They are automatically injected by GitLab based on environment scope.
+  # Configure them in GitLab: Settings -> CI/CD -> Variables with environment scope.
+
+default:
+  image: docker:25
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+
+# ---------------------------------------------------------------------------
+# Reusable Templates
+# ---------------------------------------------------------------------------
+# Add this job temporarily to diagnose the production variable issue
+# Insert this at the beginning of your .gitlab-ci.yml after the stages section
+
+.acr-login-before: &acr-login-before
+  - apk add --no-cache bash curl unzip coreutils docker-cli git jq
+  - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 2; done
+  - echo "=== Azure Authentication ==="
+  - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+  - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+  - az account show --query "{Name:name, ID:id}" -o table
+  - echo "=== ACR Login ==="
+  - ACR_TOKEN=$(az acr login --name "$(echo $AZURE_CONTAINER_REGISTRY | cut -d'.' -f1)" --expose-token --output tsv --query accessToken)
+  - echo "$ACR_TOKEN" | docker login "$AZURE_CONTAINER_REGISTRY" --username 00000000-0000-0000-0000-000000000000 --password-stdin
+  - echo "✅ ACR login successful"
+
+.deploy-tools-before: &deploy-tools-before
+  - apk add --no-cache docker-cli curl unzip bash coreutils git gettext
+  - az version
+  - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+  - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+  - ACR_TOKEN=$(az acr login --name "$(echo $AZURE_CONTAINER_REGISTRY | cut -d'.' -f1)" --expose-token --output tsv --query accessToken)
+  - echo "$ACR_TOKEN" | docker login "$AZURE_CONTAINER_REGISTRY" --username 00000000-0000-0000-0000-000000000000 --password-stdin
+  - az aks install-cli
+  - curl -L -o /tmp/kubelogin.zip https://github.com/Azure/kubelogin/releases/download/v0.2.10/kubelogin-linux-amd64.zip
+  - unzip -o /tmp/kubelogin.zip -d /tmp && mv /tmp/bin/linux_amd64/kubelogin /usr/local/bin/kubelogin && chmod +x /usr/local/bin/kubelogin
+  - curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+  - mv kustomize /usr/local/bin/
+  - az aks get-credentials --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_AKS_CLUSTER" --admin --overwrite-existing
+  - kubectl version --client=true
+  - kustomize version
+
+# Push Azure tenant-provisioning credentials from GitLab variables to Key Vault
+# (development/uat only). GitLab is the source of truth; values are never printed.
+# CSI only creates the synced K8s Secret when it's missing (rotation is disabled),
+# so delete it on change; deploy-unified.sh's rollout restart recreates it from KV.
+# Sets TP_SECRETS_CHANGED for the rfid-async-worker restart step after the deploy.
+.sync-tp-secrets: &sync-tp-secrets |
+  set -e
+  KV_NAME="kv-assetmgmt-8wiskw"
+  ENV_NAME="$CI_ENVIRONMENT_NAME"
+  case "$ENV_NAME" in
+    development|uat) ;;
+    *) echo "ERROR: sync-tp-secrets only supports development/uat (got '$ENV_NAME')"; exit 1 ;;
+  esac
+  TP_SECRETS_CHANGED=false
+  sync_kv () {
+    if [ -z "$2" ]; then
+      echo "ERROR: GitLab value for $1 is empty; refusing to overwrite Key Vault"; exit 1
+    fi
+    CUR=$(az keyvault secret show --vault-name "$KV_NAME" --name "$1" --query value -o tsv 2>/dev/null || true)
+    if [ "$CUR" != "$2" ]; then
+      az keyvault secret set --vault-name "$KV_NAME" --name "$1" --value="$2" -o none
+      echo "updated   $1"; TP_SECRETS_CHANGED=true
+    else
+      echo "unchanged $1"
+    fi
+  }
+  echo "=== Sync tenant-provisioning secrets to Key Vault ($ENV_NAME) ==="
+  sync_kv "azure-tenant-provisioning-tenant-id-${ENV_NAME}"       "$AZURE_TENANT_ID"
+  sync_kv "azure-tenant-provisioning-client-id-${ENV_NAME}"       "$AZURE_CLIENT_ID"
+  sync_kv "azure-tenant-provisioning-client-secret-${ENV_NAME}"   "$AZURE_CLIENT_SECRET"
+  sync_kv "azure-tenant-provisioning-subscription-id-${ENV_NAME}" "$AZURE_SUBSCRIPTION_ID"
+  unset CUR
+  if [ "$TP_SECRETS_CHANGED" = true ]; then
+    kubectl delete secret azure-tenant-provisioning-secrets -n "$ENV_NAME" --ignore-not-found
+    echo "Credentials changed: synced K8s Secret deleted; CSI will recreate it on the rollout restart."
+  fi
+
+# Restart rfid-async-worker when credentials changed; deploy-unified.sh doesn't restart it.
+.restart-rfid-on-tp-change: &restart-rfid-on-tp-change |
+  if [ "${TP_SECRETS_CHANGED:-false}" = true ] && \
+     kubectl get deployment/rfid-async-worker-deployment -n "$CI_ENVIRONMENT_NAME" >/dev/null 2>&1; then
+    kubectl rollout restart deployment/rfid-async-worker-deployment -n "$CI_ENVIRONMENT_NAME"
+  fi
+
+# Production build template with git checkout verification and push validation
+.production-build-verified: &production-build-verified
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: production
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  before_script:
+    - apk add --no-cache bash curl unzip coreutils docker-cli git jq
+    - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 2; done
+    - echo "=== Git Checkout Verification ==="
+    - git fetch --tags --force
+    - git checkout $CI_COMMIT_TAG
+    - git log -1 --oneline
+    - echo "=== Build Context Verification ==="
+    - ls -la
+    - test -d frontend && echo "✅ frontend/ exists" || echo "⚠️  frontend/ missing"
+    - test -d admin_frontend && echo "✅ admin_frontend/ exists" || echo "⚠️  admin_frontend/ missing"
+    - test -d backend && echo "✅ backend/ exists" || echo "⚠️  backend/ missing"
+    - echo "=== Azure Authentication ==="
+    - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+    - az account show --query "{Name:name, ID:id, State:state}" -o table
+    - echo "=== ACR Login ==="
+    - ACR_TOKEN=$(az acr login --name "$(echo $AZURE_CONTAINER_REGISTRY | cut -d'.' -f1)" --expose-token --output tsv --query accessToken)
+    - echo "$ACR_TOKEN" | docker login "$AZURE_CONTAINER_REGISTRY" --username 00000000-0000-0000-0000-000000000000 --password-stdin
+    - echo "✅ ACR login successful"
+    - |
+      # Reusable function to verify image push
+      verify_acr_push() {
+        local REPO_NAME="$1"
+        local TAG="$2"
+        local REG_NAME=$(echo "$AZURE_CONTAINER_REGISTRY" | cut -d'.' -f1)
+        echo "=== Verifying Push ==="
+        sleep 10
+        if az acr repository show-tags --name "$REG_NAME" --repository "$REPO_NAME" --output tsv | grep -q "^${TAG}$"; then
+          echo "✅ SUCCESS: Image tag verified in ACR"
+          az acr repository show-tags --name "$REG_NAME" --repository "$REPO_NAME" --output table | head -20
+          return 0
+        else
+          echo "❌ ERROR: Image tag NOT FOUND in ACR after push!"
+          echo "Available tags:"
+          az acr repository show-tags --name "$REG_NAME" --repository "$REPO_NAME" --output table || echo "No tags found"
+          return 1
+        fi
+      }
+      export -f verify_acr_push
+
+.frontend-build-base: &frontend-build-base
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  before_script: *acr-login-before
+
+.admin-frontend-build-base: &admin-frontend-build-base
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  before_script: *acr-login-before
+
+.frontend-changes: &frontend-changes
+  changes:
+    - frontend/**/*
+    - frontend/.env*
+    - frontend/Dockerfile
+    - frontend/package*.json
+
+.admin-frontend-changes: &admin-frontend-changes
+  changes:
+    - admin_frontend/**/*
+    - admin_frontend/.env*
+    - admin_frontend/Dockerfile
+    - admin_frontend/package*.json
+
+.backend-changes: &backend-changes
+  changes:
+    - backend/**/*
+    - backend/requirements.txt
+    - backend/Dockerfile
+    - backend/manage.py
+
+.rfid-middleware-changes: &rfid-middleware-changes
+  changes:
+    - rfid-middleware/**/*
+    - Infrastructure/IaC/kubernetes/rfid/**/*
+
+.docs-changes: &docs-changes
+  changes:
+    - ams_user_guides/**/*
+    - ams_user_guides/Dockerfile
+    - ams_user_guides/mkdocs.yml
+    - ams_user_guides/requirements.txt
+
+.observability-changes: &observability-changes
+  changes:
+    - Infrastructure/IaC/kubernetes/observability/**/*
+
+.any-app-changes: &any-app-changes
+  changes:
+    - frontend/**/*
+    - frontend/.env*
+    - frontend/Dockerfile
+    - frontend/package*.json
+    - admin_frontend/**/*
+    - admin_frontend/.env*
+    - admin_frontend/Dockerfile
+    - admin_frontend/package*.json
+    - backend/**/*
+    - backend/requirements.txt
+    - backend/Dockerfile
+    - backend/manage.py
+    - ams_user_guides/**/*
+    - ams_user_guides/Dockerfile
+    - ams_user_guides/mkdocs.yml
+    - ams_user_guides/requirements.txt
+    - Infrastructure/**/*
+    - docker-compose.yml
+    - docs/**/*
+    - "*.md"
+    - mkdocs.yml
+    - rfid-middleware/**/*
+
+
+# ---------------------------------------------------------------------------
+# BUILD: Development (develop branch)
+# ---------------------------------------------------------------------------
+
+build-frontend-dev:
+  extends: .frontend-build-base
+  environment:
+    name: development
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      <<: *frontend-changes
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - |
+      cat > frontend/.env <<EOF
+      VITE_API_BASE_URL=$VITE_API_BASE_URL
+      VITE_AUTH0_DOMAIN=$VITE_AUTH0_DOMAIN
+      VITE_AUTH0_CLIENT_ID=$VITE_AUTH0_CLIENT_ID
+      VITE_AUTH0_AUDIENCE=$VITE_AUTH0_AUDIENCE
+      VITE_AUTH0_MANAGEMENT_CLIENT_ID=$VITE_AUTH0_MANAGEMENT_CLIENT_ID
+      VITE_AUTH0_MANAGEMENT_CLIENT_SECRET=$VITE_AUTH0_MANAGEMENT_CLIENT_SECRET
+      VITE_USER_GUIDE_URL=$VITE_USER_GUIDE_URL
+      EOF
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file frontend/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:${TAG}
+
+build-admin-frontend-dev:
+  extends: .admin-frontend-build-base
+  environment:
+    name: development
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      <<: *admin-frontend-changes
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - |
+      cat > admin_frontend/.env <<EOF
+      VITE_API_BASE_URL=$VITE_ADMIN_API_BASE_URL
+      VITE_AUTH0_DOMAIN=$VITE_AUTH0_DOMAIN
+      VITE_AUTH0_CLIENT_ID=$VITE_ADMIN_AUTH0_CLIENT_ID
+      VITE_AUTH0_AUDIENCE=$VITE_AUTH0_AUDIENCE
+      VITE_AUTH0_MANAGEMENT_CLIENT_ID=$VITE_AUTH0_MANAGEMENT_CLIENT_ID
+      VITE_AUTH0_MANAGEMENT_CLIENT_SECRET=$VITE_AUTH0_MANAGEMENT_CLIENT_SECRET
+      EOF
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file admin_frontend/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:${TAG}
+
+build-docs-dev:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: development
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      <<: *docs-changes
+  before_script: *acr-login-before
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file ams_user_guides/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      ams_user_guides/
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs:${TAG}
+
+# ---------------------------------------------------------------------------
+# BUILD: UAT (main branch)
+# ---------------------------------------------------------------------------
+
+build-frontend-uat:
+  extends: .frontend-build-base
+  environment:
+    name: uat
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      <<: *frontend-changes
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - |
+      cat > frontend/.env <<EOF
+      VITE_API_BASE_URL=$VITE_API_BASE_URL
+      VITE_AUTH0_DOMAIN=$VITE_AUTH0_DOMAIN
+      VITE_AUTH0_CLIENT_ID=$VITE_AUTH0_CLIENT_ID
+      VITE_AUTH0_AUDIENCE=$VITE_AUTH0_AUDIENCE
+      VITE_AUTH0_MANAGEMENT_CLIENT_ID=$VITE_AUTH0_MANAGEMENT_CLIENT_ID
+      VITE_AUTH0_MANAGEMENT_CLIENT_SECRET=$VITE_AUTH0_MANAGEMENT_CLIENT_SECRET
+      VITE_USER_GUIDE_URL=$VITE_USER_GUIDE_URL
+      EOF
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file frontend/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:${TAG}
+
+build-admin-frontend-uat:
+  extends: .admin-frontend-build-base
+  environment:
+    name: uat
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      <<: *admin-frontend-changes
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - |
+      cat > admin_frontend/.env <<EOF
+      VITE_API_BASE_URL=$VITE_ADMIN_API_BASE_URL
+      VITE_AUTH0_DOMAIN=$VITE_AUTH0_DOMAIN
+      VITE_AUTH0_CLIENT_ID=$VITE_ADMIN_AUTH0_CLIENT_ID
+      VITE_AUTH0_AUDIENCE=$VITE_AUTH0_AUDIENCE
+      VITE_AUTH0_MANAGEMENT_CLIENT_ID=$VITE_AUTH0_MANAGEMENT_CLIENT_ID
+      VITE_AUTH0_MANAGEMENT_CLIENT_SECRET=$VITE_AUTH0_MANAGEMENT_CLIENT_SECRET
+      VITE_USER_GUIDE_URL=$VITE_USER_GUIDE_URL
+      EOF
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file admin_frontend/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:${TAG}
+
+build-docs-uat:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: uat
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      <<: *docs-changes
+  before_script: *acr-login-before
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file ams_user_guides/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      ams_user_guides/
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs:${TAG}
+
+# ---------------------------------------------------------------------------
+# BUILD: Production (release tag vX.Y.Z - separate subscription)
+# ---------------------------------------------------------------------------
+
+build-frontend-prod:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: production
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  before_script:
+    - apk add --no-cache bash curl unzip coreutils docker-cli git jq
+    - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 2; done
+    - echo "=== Git Checkout Verification ==="
+    - git fetch --tags --force
+    - git checkout $CI_COMMIT_TAG
+    - git log -1 --oneline
+    - echo "=== Build Context Verification ==="
+    - ls -la
+    - test -d frontend && echo "✅ frontend/ exists" || echo "❌ frontend/ missing"
+    - test -f frontend/Dockerfile && echo "✅ frontend/Dockerfile exists" || echo "❌ frontend/Dockerfile missing"
+    - echo "=== Azure Authentication ==="
+    - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+    - az account show --query "{Name:name, ID:id, State:state}" -o table
+    - echo "=== ACR Login ==="
+    - ACR_TOKEN=$(az acr login --name "$(echo $AZURE_CONTAINER_REGISTRY | cut -d'.' -f1)" --expose-token --output tsv --query accessToken)
+    - echo "$ACR_TOKEN" | docker login "$AZURE_CONTAINER_REGISTRY" --username 00000000-0000-0000-0000-000000000000 --password-stdin
+    - echo "✅ ACR login successful"
+  script:
+    - export TAG="$CI_COMMIT_TAG"
+    - export IMAGE_NAME="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend"
+    - echo "=== Building Frontend Production Image ==="
+    - |
+      cat > frontend/.env <<EOF
+      VITE_API_BASE_URL=$VITE_API_BASE_URL
+      VITE_AUTH0_DOMAIN=$VITE_AUTH0_DOMAIN
+      VITE_AUTH0_CLIENT_ID=$VITE_AUTH0_CLIENT_ID
+      VITE_AUTH0_AUDIENCE=$VITE_AUTH0_AUDIENCE
+      VITE_AUTH0_MANAGEMENT_CLIENT_ID=$VITE_AUTH0_MANAGEMENT_CLIENT_ID
+      VITE_AUTH0_MANAGEMENT_CLIENT_SECRET=$VITE_AUTH0_MANAGEMENT_CLIENT_SECRET
+      VITE_USER_GUIDE_URL=$VITE_USER_GUIDE_URL
+      EOF
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file frontend/Dockerfile
+      --tag "${IMAGE_NAME}:${TAG}"
+      --tag "${IMAGE_NAME}:latest"
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - echo "=== Pushing Images ==="
+    - docker push ${IMAGE_NAME}:${TAG}
+    - docker push ${IMAGE_NAME}:latest
+    - echo "=== Verifying Push ==="
+    - sleep 10
+    - REG_NAME=$(echo "$AZURE_CONTAINER_REGISTRY" | cut -d'.' -f1)
+    - |
+      if az acr repository show-tags --name "$REG_NAME" --repository "asset-mgmt-frontend" --output tsv | grep -q "^${TAG}$"; then
+        echo "✅ SUCCESS: Image tag verified in ACR"
+        az acr repository show-tags --name "$REG_NAME" --repository "asset-mgmt-frontend" --output table
+      else
+        echo "❌ ERROR: Image tag NOT FOUND in ACR after push!"
+        echo "Available tags:"
+        az acr repository show-tags --name "$REG_NAME" --repository "asset-mgmt-frontend" --output table || echo "No tags found"
+        exit 1
+      fi
+    - echo "✅ Frontend production build complete"
+
+build-admin-frontend-prod:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: production
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  before_script:
+    - apk add --no-cache bash curl unzip coreutils docker-cli git jq
+    - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 2; done
+    - echo "=== Git Checkout Verification ==="
+    - git fetch --tags --force
+    - git checkout $CI_COMMIT_TAG
+    - git log -1 --oneline
+    - echo "=== Build Context Verification ==="
+    - test -d admin_frontend && echo "✅ admin_frontend/ exists" || echo "❌ admin_frontend/ missing"
+    - test -f admin_frontend/Dockerfile && echo "✅ admin_frontend/Dockerfile exists" || echo "❌ admin_frontend/Dockerfile missing"
+    - echo "=== Azure Authentication ==="
+    - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+    - az account show --query "{Name:name, ID:id, State:state}" -o table
+    - echo "=== ACR Login ==="
+    - ACR_TOKEN=$(az acr login --name "$(echo $AZURE_CONTAINER_REGISTRY | cut -d'.' -f1)" --expose-token --output tsv --query accessToken)
+    - echo "$ACR_TOKEN" | docker login "$AZURE_CONTAINER_REGISTRY" --username 00000000-0000-0000-0000-000000000000 --password-stdin
+    - echo "✅ ACR login successful"
+  script:
+    - export TAG="$CI_COMMIT_TAG"
+    - export IMAGE_NAME="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend"
+    - echo "=== Building Admin Frontend Production Image ==="
+    - |
+      cat > admin_frontend/.env <<EOF
+      VITE_API_BASE_URL=$VITE_ADMIN_API_BASE_URL
+      VITE_AUTH0_DOMAIN=$VITE_AUTH0_DOMAIN
+      VITE_AUTH0_CLIENT_ID=$VITE_ADMIN_AUTH0_CLIENT_ID
+      VITE_AUTH0_AUDIENCE=$VITE_AUTH0_AUDIENCE
+      VITE_AUTH0_MANAGEMENT_CLIENT_ID=$VITE_AUTH0_MANAGEMENT_CLIENT_ID
+      VITE_AUTH0_MANAGEMENT_CLIENT_SECRET=$VITE_AUTH0_MANAGEMENT_CLIENT_SECRET
+      VITE_USER_GUIDE_URL=$VITE_USER_GUIDE_URL
+      EOF
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file admin_frontend/Dockerfile
+      --tag "${IMAGE_NAME}:${TAG}"
+      --tag "${IMAGE_NAME}:latest"
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - echo "=== Pushing Images ==="
+    - docker push ${IMAGE_NAME}:${TAG}
+    - docker push ${IMAGE_NAME}:latest
+    - echo "=== Verifying Push ==="
+    - sleep 10
+    - REG_NAME=$(echo "$AZURE_CONTAINER_REGISTRY" | cut -d'.' -f1)
+    - |
+      if az acr repository show-tags --name "$REG_NAME" --repository "asset-mgmt-admin-frontend" --output tsv | grep -q "^${TAG}$"; then
+        echo "✅ SUCCESS: Image tag verified in ACR"
+        az acr repository show-tags --name "$REG_NAME" --repository "asset-mgmt-admin-frontend" --output table
+      else
+        echo "❌ ERROR: Image tag NOT FOUND in ACR after push!"
+        echo "Available tags:"
+        az acr repository show-tags --name "$REG_NAME" --repository "asset-mgmt-admin-frontend" --output table || echo "No tags found"
+        exit 1
+      fi
+    - echo "✅ Admin frontend production build complete"
+
+build-docs-prod:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: production
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  before_script:
+    - apk add --no-cache bash curl unzip coreutils docker-cli git jq
+    - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 2; done
+    - git fetch --tags --force
+    - git checkout $CI_COMMIT_TAG
+    - git log -1 --oneline
+    - test -d ams_user_guides && echo "✅ ams_user_guides/ exists" || echo "❌ ams_user_guides/ missing"
+    - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+    - ACR_TOKEN=$(az acr login --name "$(echo $AZURE_CONTAINER_REGISTRY | cut -d'.' -f1)" --expose-token --output tsv --query accessToken)
+    - echo "$ACR_TOKEN" | docker login "$AZURE_CONTAINER_REGISTRY" --username 00000000-0000-0000-0000-000000000000 --password-stdin
+    - echo "✅ ACR login successful"
+  script:
+    - export TAG="$CI_COMMIT_TAG"
+    - export IMAGE_NAME="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file ams_user_guides/Dockerfile
+      --tag "${IMAGE_NAME}:${TAG}"
+      --tag "${IMAGE_NAME}:latest"
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      ams_user_guides/
+    - docker push ${IMAGE_NAME}:${TAG}
+    - docker push ${IMAGE_NAME}:latest
+    - echo "✅ Docs production build complete"
+
+# ---------------------------------------------------------------------------
+# BUILD: Backend Development (develop branch)
+# ---------------------------------------------------------------------------
+
+build-backend-dev:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: development
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      <<: *backend-changes
+  before_script: *acr-login-before
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file backend/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:${TAG}
+
+# ---------------------------------------------------------------------------
+# BUILD: RFID Middleware Development (develop branch)
+# ---------------------------------------------------------------------------
+
+build-rfid-middleware-dev:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: development
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      <<: *rfid-middleware-changes
+  before_script: *acr-login-before
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file rfid-middleware/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      rfid-middleware
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:${TAG}
+
+# ---------------------------------------------------------------------------
+# BUILD: Backend UAT (main branch)
+# ---------------------------------------------------------------------------
+
+build-backend-uat:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: uat
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      <<: *backend-changes
+  before_script: *acr-login-before
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file backend/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:${TAG}
+# ---------------------------------------------------------------------------
+# BUILD: RFID Middleware UAT (main branch)
+# ---------------------------------------------------------------------------
+
+build-rfid-middleware-uat:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: uat
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      <<: *rfid-middleware-changes
+  before_script: *acr-login-before
+  script:
+    - export TAG="${CI_COMMIT_BRANCH}-${CI_COMMIT_SHORT_SHA}"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file rfid-middleware/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      rfid-middleware
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:${TAG}
+
+# ---------------------------------------------------------------------------
+# BUILD: RFID Middleware Production (release tag vX.Y.Z)
+# ---------------------------------------------------------------------------
+
+build-rfid-middleware-prod:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: production
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  before_script: *acr-login-before
+  script:
+    - export TAG="$CI_COMMIT_TAG"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file rfid-middleware/Dockerfile
+      --tag ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:${TAG}
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      rfid-middleware
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:${TAG}
+
+
+# ---------------------------------------------------------------------------
+# BUILD: Backend Production (release tag vX.Y.Z - separate subscription)
+# ---------------------------------------------------------------------------
+
+build-backend-prod:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  environment:
+    name: production
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  before_script:
+    - apk add --no-cache bash curl unzip coreutils docker-cli git jq
+    - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 2; done
+    - echo "=== Azure Authentication ==="
+    - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+    - az account show --query "{Name:name, ID:id}" -o table
+    - echo "=== ACR Login ==="
+    - ACR_TOKEN=$(az acr login --name "$(echo $AZURE_CONTAINER_REGISTRY | cut -d'.' -f1)" --expose-token --output tsv --query accessToken)
+    - echo "$ACR_TOKEN" | docker login "$AZURE_CONTAINER_REGISTRY" --username 00000000-0000-0000-0000-000000000000 --password-stdin
+    - echo "✅ ACR login successful"
+  script:
+    - export TAG="$CI_COMMIT_TAG"
+    - docker system prune -af --volumes || true
+    - >
+      docker build
+      --file backend/Dockerfile
+      --tag "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:${TAG}"
+      --tag "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest"
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      .
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:${TAG}
+    - docker push ${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest
+
+# ---------------------------------------------------------------------------
+# DEPLOY: Development (develop branch - automated)
+# ---------------------------------------------------------------------------
+
+deploy-dev:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  environment:
+    name: development
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  needs:
+    - job: build-frontend-dev
+      optional: true
+    - job: build-admin-frontend-dev
+      optional: true
+    - job: build-backend-dev
+      optional: true
+    - job: build-docs-dev
+      optional: true
+    - job: build-rfid-middleware-dev
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      <<: *any-app-changes
+  before_script: *deploy-tools-before
+  script:
+    - |
+      set -e
+      git fetch --no-tags origin "$CI_COMMIT_BRANCH" || true
+      BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"
+      DIFF=$(git diff --name-only "$BASE_SHA" "$CI_COMMIT_SHA" || echo "")
+      FRONT_CHANGED=$(echo "$DIFF" | grep -E '^(frontend/|frontend/\.env|frontend/Dockerfile|frontend/package)' >/dev/null && echo true || echo false)
+      ADMIN_FRONT_CHANGED=$(echo "$DIFF" | grep -E '^(admin_frontend/|admin_frontend/\.env|admin_frontend/Dockerfile|admin_frontend/package)' >/dev/null && echo true || echo false)
+      BACK_CHANGED=$(echo "$DIFF" | grep -E '^(backend/|backend/requirements\.txt|backend/Dockerfile|backend/manage\.py)' >/dev/null && echo true || echo false)
+      DOCS_CHANGED=$(echo "$DIFF" | grep -E '^ams_user_guides/' >/dev/null && echo true || echo false)
+      RFID_MIDDLEWARE_CHANGED=$(echo "$DIFF" | grep -E '^(rfid-middleware/|Infrastructure/IaC/kubernetes/rfid/)' >/dev/null && echo true || echo false)
+      INFRA_CHANGED=$(echo "$DIFF" | grep -E '^(Infrastructure/|docker-compose\.yml)' >/dev/null && echo true || echo false)
+      SHORT="$CI_COMMIT_SHORT_SHA"
+      FRONT_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:develop-${SHORT}"
+      ADMIN_FRONT_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:develop-${SHORT}"
+      BACK_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:develop-${SHORT}"
+      DOCS_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs:develop-${SHORT}"
+      RFID_MIDDLEWARE_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:develop-${SHORT}"
+      if [ "$FRONT_CHANGED" = "true" ] && [ "$ADMIN_FRONT_CHANGED" = "true" ] && [ "$BACK_CHANGED" = "true" ]; then
+        STRATEGY="all"; FRONTEND_IMAGE="$FRONT_TAG"; ADMIN_FRONTEND_IMAGE="$ADMIN_FRONT_TAG"; BACKEND_IMAGE="$BACK_TAG"
+      elif [ "$FRONT_CHANGED" = "true" ] && [ "$BACK_CHANGED" = "true" ]; then
+        STRATEGY="frontend-and-backend"; FRONTEND_IMAGE="$FRONT_TAG"; BACKEND_IMAGE="$BACK_TAG"
+        ADMIN_FRONTEND_IMAGE=$(kubectl get deployment admin-frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:latest")
+      elif [ "$ADMIN_FRONT_CHANGED" = "true" ] && [ "$BACK_CHANGED" = "true" ]; then
+        STRATEGY="admin-frontend-and-backend"; ADMIN_FRONTEND_IMAGE="$ADMIN_FRONT_TAG"; BACKEND_IMAGE="$BACK_TAG"
+        FRONTEND_IMAGE=$(kubectl get deployment frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:latest")
+      elif [ "$FRONT_CHANGED" = "true" ] && [ "$ADMIN_FRONT_CHANGED" = "true" ]; then
+        STRATEGY="both-frontends"; FRONTEND_IMAGE="$FRONT_TAG"; ADMIN_FRONTEND_IMAGE="$ADMIN_FRONT_TAG"
+        BACKEND_IMAGE=$(kubectl get deployment backend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest")
+      elif [ "$FRONT_CHANGED" = "true" ]; then
+        STRATEGY="frontend-only"; FRONTEND_IMAGE="$FRONT_TAG"
+        ADMIN_FRONTEND_IMAGE=$(kubectl get deployment admin-frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:latest")
+        BACKEND_IMAGE=$(kubectl get deployment backend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest")
+      elif [ "$ADMIN_FRONT_CHANGED" = "true" ]; then
+        STRATEGY="admin-frontend-only"; ADMIN_FRONTEND_IMAGE="$ADMIN_FRONT_TAG"
+        FRONTEND_IMAGE=$(kubectl get deployment frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:latest")
+        BACKEND_IMAGE=$(kubectl get deployment backend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest")
+      elif [ "$BACK_CHANGED" = "true" ]; then
+        STRATEGY="backend-only"; BACKEND_IMAGE="$BACK_TAG"
+        FRONTEND_IMAGE=$(kubectl get deployment frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:latest")
+        ADMIN_FRONTEND_IMAGE=$(kubectl get deployment admin-frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:latest")
+      else
+        STRATEGY="infrastructure-only"
+        FRONTEND_IMAGE=$(kubectl get deployment frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:latest")
+        ADMIN_FRONTEND_IMAGE=$(kubectl get deployment admin-frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:latest")
+        BACKEND_IMAGE=$(kubectl get deployment backend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest")
+      fi
+
+      # RFID middleware image: use newly built tag when RFID changed,
+      # otherwise keep the image currently deployed in development.
+      if [ "$RFID_MIDDLEWARE_CHANGED" = "true" ]; then
+        RFID_MIDDLEWARE_IMAGE="$RFID_MIDDLEWARE_TAG"
+      else
+        RFID_MIDDLEWARE_IMAGE=$(kubectl get deployment rfid-middleware-deployment -n development \
+          -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "")
+
+        if [ -z "$RFID_MIDDLEWARE_IMAGE" ]; then
+          echo "No existing DEV RFID middleware image found; using latest as bootstrap."
+          RFID_MIDDLEWARE_IMAGE="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:latest"
+        fi
+      fi
+
+      # Docs image: use newly built tag if docs changed, otherwise keep current
+      if [ "$DOCS_CHANGED" = "true" ]; then
+        DOCS_IMAGE="$DOCS_TAG"
+      else
+        DOCS_IMAGE=$(kubectl get deployment docs-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs:latest")
+      fi
+
+    - |
+      set -e
+      REG_NAME=$(echo "$AZURE_CONTAINER_REGISTRY" | cut -d'.' -f1)
+      validate_image () {
+        FULL="$1"; REPO=$(echo "$FULL" | cut -d'/' -f2 | cut -d':' -f1); TAG=$(echo "$FULL" | cut -d':' -f2)
+        az acr repository show-tags --name "$REG_NAME" --repository "$REPO" --output tsv | grep -q "^${TAG}$"
+      }
+      if [ "$FRONT_CHANGED" = "true" ]; then validate_image "$FRONTEND_IMAGE"; fi
+      if [ "$ADMIN_FRONT_CHANGED" = "true" ]; then validate_image "$ADMIN_FRONTEND_IMAGE"; fi
+      if [ "$BACK_CHANGED" = "true" ]; then validate_image "$BACKEND_IMAGE"; fi
+      if [ "$DOCS_CHANGED" = "true" ]; then validate_image "$DOCS_IMAGE"; fi
+      if [ "$RFID_MIDDLEWARE_CHANGED" = "true" ]; then validate_image "$RFID_MIDDLEWARE_IMAGE"; fi
+      echo "Image validation complete."
+
+    - *sync-tp-secrets
+
+    - |
+      cd Infrastructure/IaC/kubernetes
+      FRONTEND_IMAGE="$FRONTEND_IMAGE" ADMIN_FRONTEND_IMAGE="$ADMIN_FRONTEND_IMAGE" BACKEND_IMAGE="$BACKEND_IMAGE" DOCS_IMAGE="$DOCS_IMAGE" RFID_MIDDLEWARE_IMAGE="$RFID_MIDDLEWARE_IMAGE" ./deploy-unified.sh development deploy
+
+    - *restart-rfid-on-tp-change
+
+    - |
+      sleep 30
+      FRONTEND_IP="$(kubectl get svc frontend-service -n development -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+      if [ -n "$FRONTEND_IP" ]; then curl -fsS "http://$FRONTEND_IP/health" >/dev/null || echo "Health check skipped"; fi
+      echo "Development deployment complete"
+
+# ---------------------------------------------------------------------------
+# DEPLOY: UAT (main branch - automated, same subscription as dev)
+# ---------------------------------------------------------------------------
+
+deploy-uat:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  environment:
+    name: uat
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  needs:
+    - job: build-frontend-uat
+      optional: true
+    - job: build-admin-frontend-uat
+      optional: true
+    - job: build-backend-uat
+      optional: true
+    - job: build-docs-uat
+      optional: true
+    - job: build-rfid-middleware-uat
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      <<: *any-app-changes
+  before_script: *deploy-tools-before
+  script:
+    - |
+      set -e
+      git fetch --no-tags origin "$CI_COMMIT_BRANCH" || true
+      BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"
+      DIFF=$(git diff --name-only "$BASE_SHA" "$CI_COMMIT_SHA" || echo "")
+      FRONT_CHANGED=$(echo "$DIFF" | grep -E '^(frontend/|frontend/\.env|frontend/Dockerfile|frontend/package)' >/dev/null && echo true || echo false)
+      ADMIN_FRONT_CHANGED=$(echo "$DIFF" | grep -E '^(admin_frontend/|admin_frontend/\.env|admin_frontend/Dockerfile|admin_frontend/package)' >/dev/null && echo true || echo false)
+      BACK_CHANGED=$(echo "$DIFF" | grep -E '^(backend/|backend/requirements\.txt|backend/Dockerfile|backend/manage\.py)' >/dev/null && echo true || echo false)
+      DOCS_CHANGED=$(echo "$DIFF" | grep -E '^ams_user_guides/' >/dev/null && echo true || echo false)
+      RFID_MIDDLEWARE_CHANGED=$(echo "$DIFF" | grep -E '^(rfid-middleware/|Infrastructure/IaC/kubernetes/rfid/)' >/dev/null && echo true || echo false)
+      SHORT="$CI_COMMIT_SHORT_SHA"
+      FRONT_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:main-${SHORT}"
+      ADMIN_FRONT_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:main-${SHORT}"
+      BACK_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:main-${SHORT}"
+      DOCS_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs:main-${SHORT}"
+      RFID_MIDDLEWARE_TAG="${AZURE_CONTAINER_REGISTRY}/asset-mgmt-rfid-middleware:main-${SHORT}"
+      if [ "$FRONT_CHANGED" = "true" ] && [ "$ADMIN_FRONT_CHANGED" = "true" ] && [ "$BACK_CHANGED" = "true" ]; then
+        STRATEGY="all"; FRONTEND_IMAGE="$FRONT_TAG"; ADMIN_FRONTEND_IMAGE="$ADMIN_FRONT_TAG"; BACKEND_IMAGE="$BACK_TAG"
+      elif [ "$FRONT_CHANGED" = "true" ] && [ "$BACK_CHANGED" = "true" ]; then
+        STRATEGY="frontend-and-backend"; FRONTEND_IMAGE="$FRONT_TAG"; BACKEND_IMAGE="$BACK_TAG"
+        ADMIN_FRONTEND_IMAGE=$(kubectl get deployment admin-frontend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:latest")
+      elif [ "$ADMIN_FRONT_CHANGED" = "true" ] && [ "$BACK_CHANGED" = "true" ]; then
+        STRATEGY="admin-frontend-and-backend"; ADMIN_FRONTEND_IMAGE="$ADMIN_FRONT_TAG"; BACKEND_IMAGE="$BACK_TAG"
+        FRONTEND_IMAGE=$(kubectl get deployment frontend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:latest")
+      elif [ "$FRONT_CHANGED" = "true" ] && [ "$ADMIN_FRONT_CHANGED" = "true" ]; then
+        STRATEGY="both-frontends"; FRONTEND_IMAGE="$FRONT_TAG"; ADMIN_FRONTEND_IMAGE="$ADMIN_FRONT_TAG"
+        BACKEND_IMAGE=$(kubectl get deployment backend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest")
+      elif [ "$FRONT_CHANGED" = "true" ]; then
+        STRATEGY="frontend-only"; FRONTEND_IMAGE="$FRONT_TAG"
+        ADMIN_FRONTEND_IMAGE=$(kubectl get deployment admin-frontend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:latest")
+        BACKEND_IMAGE=$(kubectl get deployment backend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest")
+      elif [ "$ADMIN_FRONT_CHANGED" = "true" ]; then
+        STRATEGY="admin-frontend-only"; ADMIN_FRONTEND_IMAGE="$ADMIN_FRONT_TAG"
+        FRONTEND_IMAGE=$(kubectl get deployment frontend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:latest")
+        BACKEND_IMAGE=$(kubectl get deployment backend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest")
+      elif [ "$BACK_CHANGED" = "true" ]; then
+        STRATEGY="backend-only"; BACKEND_IMAGE="$BACK_TAG"
+        FRONTEND_IMAGE=$(kubectl get deployment frontend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:latest")
+        ADMIN_FRONTEND_IMAGE=$(kubectl get deployment admin-frontend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:latest")
+      else
+        STRATEGY="infrastructure-only"
+        FRONTEND_IMAGE=$(kubectl get deployment frontend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-frontend:latest")
+        ADMIN_FRONTEND_IMAGE=$(kubectl get deployment admin-frontend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-admin-frontend:latest")
+        BACKEND_IMAGE=$(kubectl get deployment backend-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-backend:latest")
+      fi
+      if [ "$RFID_MIDDLEWARE_CHANGED" = "true" ]; then
+        RFID_MIDDLEWARE_IMAGE="$RFID_MIDDLEWARE_TAG"
+      else
+        RFID_MIDDLEWARE_IMAGE=$(kubectl get deployment rfid-middleware-deployment -n uat \
+        -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "")
+
+        if [ -z "$RFID_MIDDLEWARE_IMAGE" ]; then
+          echo "ERROR: No existing RFID middleware image found in UAT."
+          exit 1
+        fi
+      fi
+      if [ "$DOCS_CHANGED" = "true" ]; then
+        DOCS_IMAGE="$DOCS_TAG"
+      else
+        DOCS_IMAGE=$(kubectl get deployment docs-deployment -n uat -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "${AZURE_CONTAINER_REGISTRY}/asset-mgmt-docs:latest")
+      fi
+
+    - |
+      set -e
+      REG_NAME=$(echo "$AZURE_CONTAINER_REGISTRY" | cut -d'.' -f1)
+      validate_image () {
+        FULL="$1"; REPO=$(echo "$FULL" | cut -d'/' -f2 | cut -d':' -f1); TAG=$(echo "$FULL" | cut -d':' -f2)
+        az acr repository show-tags --name "$REG_NAME" --repository "$REPO" --output tsv | grep -q "^${TAG}$"
+      }
+      if [ "$FRONT_CHANGED" = "true" ]; then validate_image "$FRONTEND_IMAGE"; fi
+      if [ "$ADMIN_FRONT_CHANGED" = "true" ]; then validate_image "$ADMIN_FRONTEND_IMAGE"; fi
+      if [ "$BACK_CHANGED" = "true" ]; then validate_image "$BACKEND_IMAGE"; fi
+      if [ "$DOCS_CHANGED" = "true" ]; then validate_image "$DOCS_IMAGE"; fi
+      if [ "$RFID_MIDDLEWARE_CHANGED" = "true" ]; then validate_image "$RFID_MIDDLEWARE_IMAGE"; fi
+      echo "Images exist in ACR."
+
+    - *sync-tp-secrets
+
+    - |
+      cd Infrastructure/IaC/kubernetes
+      FRONTEND_IMAGE="$FRONTEND_IMAGE" ADMIN_FRONTEND_IMAGE="$ADMIN_FRONTEND_IMAGE" BACKEND_IMAGE="$BACKEND_IMAGE" DOCS_IMAGE="$DOCS_IMAGE" RFID_MIDDLEWARE_IMAGE="$RFID_MIDDLEWARE_IMAGE" ./deploy-unified.sh uat deploy
+
+    - *restart-rfid-on-tp-change
+
+    - |
+      sleep 60
+      FRONTEND_IP="$(kubectl get svc frontend-service -n uat -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+      echo "UAT deployment complete"
+
+# ---------------------------------------------------------------------------
+# DEPLOY: Production (release tag vX.Y.Z - manual gate, separate subscription)
+# ---------------------------------------------------------------------------
+
+deploy-prod:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  environment:
+    name: production
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  needs:
+    - job: build-frontend-prod
+      optional: true
+    - job: build-admin-frontend-prod
+      optional: true
+    - job: build-backend-prod
+      optional: true
+    - job: build-docs-prod
+      optional: true
+    - job: build-rfid-middleware-prod
+      optional: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+      when: manual
+  before_script: *deploy-tools-before
+  script:
+    - |
+      set -e
+      TAG="$CI_COMMIT_TAG"
+      REG_NAME=$(echo "$AZURE_CONTAINER_REGISTRY" | cut -d'.' -f1)
+      image_tag_exists () {
+        az acr repository show-tags --name "$REG_NAME" --repository "$1" --output tsv 2>/dev/null | grep -q "^${TAG}$" && echo "${AZURE_CONTAINER_REGISTRY}/$1:${TAG}" || echo "${AZURE_CONTAINER_REGISTRY}/$1:latest"
+      }
+      FRONTEND_IMAGE=$(image_tag_exists "asset-mgmt-frontend")
+      ADMIN_FRONTEND_IMAGE=$(image_tag_exists "asset-mgmt-admin-frontend")
+      BACKEND_IMAGE=$(image_tag_exists "asset-mgmt-backend")
+      DOCS_IMAGE=$(image_tag_exists "asset-mgmt-docs")
+      RFID_MIDDLEWARE_IMAGE=$(image_tag_exists "asset-mgmt-rfid-middleware")
+
+    - |
+      cd Infrastructure/IaC/kubernetes
+      FRONTEND_IMAGE="$FRONTEND_IMAGE" \
+      ADMIN_FRONTEND_IMAGE="$ADMIN_FRONTEND_IMAGE" \
+      BACKEND_IMAGE="$BACKEND_IMAGE" \
+      DOCS_IMAGE="$DOCS_IMAGE" \
+      RFID_MIDDLEWARE_IMAGE="$RFID_MIDDLEWARE_IMAGE" \
+      ./deploy-unified.sh production deploy
+
+    - |
+      sleep 60
+      FRONTEND_IP="$(kubectl get svc frontend-service -n production -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+      echo "Production deployment complete"
+
+# ---------------------------------------------------------------------------
+# DEPLOY OBSERVABILITY: UAT (main branch - automated when observability files change)
+# Concern: cluster-level shared infrastructure, NOT application code.
+# Lives in observability/ namespace; deployed independently of app releases.
+# Invokes observability/scripts/deploy-observability.sh which uses
+#   kubectl apply -k overlays/uat
+# ---------------------------------------------------------------------------
+
+deploy-observability-uat:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  environment:
+    name: uat
+  needs: []
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      <<: *observability-changes
+  before_script: *deploy-tools-before
+  script:
+    - |
+      set -e
+      cd Infrastructure/IaC/kubernetes/observability
+      echo "=== Deploying observability stack to UAT ==="
+      ./scripts/deploy-observability.sh uat
+      echo "=== Verifying observability pods ==="
+      kubectl get pods -n observability
+
+# ---------------------------------------------------------------------------
+# DEPLOY OBSERVABILITY: Production (release tag vX.Y.Z - manual gate)
+# Same separation-of-concerns rationale as above.
+# Triggered manually after release tag pipeline succeeds, so the team
+# consciously promotes observability config to production.
+# ---------------------------------------------------------------------------
+
+deploy-observability-prod:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  environment:
+    name: production
+  needs:
+    - job: deploy-prod
+      optional: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+      when: manual
+  before_script: *deploy-tools-before
+  script:
+    - |
+      set -e
+      cd Infrastructure/IaC/kubernetes/observability
+      echo "=== Deploying observability stack to production ==="
+      ./scripts/deploy-observability.sh production
+      echo "=== Verifying observability pods ==="
+      kubectl get pods -n observability
+
+# ---------------------------------------------------------------------------
+# CLEANUP: Prune old images from shared ACR (dev + uat subscription)
+# ---------------------------------------------------------------------------
+
+cleanup-shared:
+  stage: cleanup
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  environment:
+    name: uat
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  needs:
+    - job: "deploy-dev"
+      optional: true
+    - job: "deploy-uat"
+      optional: true
+  when: always
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+      when: always
+  script:
+    - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+    - REG_NAME=$(echo "$AZURE_CONTAINER_REGISTRY" | cut -d'.' -f1)
+    - |
+      keep_latest_10 () {
+        local repo="$1"
+        echo "Cleaning $repo (keeping latest 10 tags)..."
+        tags=$(az acr repository show-tags --name "$REG_NAME" --repository "$repo" --orderby time_desc --output tsv | tail -n +11 || true)
+        if [ -n "$tags" ]; then
+          for t in $tags; do
+            echo "Deleting $repo:$t"
+            az acr repository delete --name "$REG_NAME" --image "$repo:$t" --yes || true
+          done
+        else
+          echo "Nothing to clean in $repo"
+        fi
+      }
+      keep_latest_10 "asset-mgmt-frontend"
+      keep_latest_10 "asset-mgmt-admin-frontend"
+      keep_latest_10 "asset-mgmt-backend"
+      keep_latest_10 "asset-mgmt-docs"
+
+# ---------------------------------------------------------------------------
+# CLEANUP: Prune old images from production ACR (separate subscription)
+# ---------------------------------------------------------------------------
+
+cleanup-prod:
+  stage: cleanup
+  image: mcr.microsoft.com/azure-cli:2.62.0
+  environment:
+    name: production
+  services:
+    - name: docker:25-dind
+      command: ["--mtu=1460"]
+  needs:
+    - job: "deploy-prod"
+      optional: true
+  when: always
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+      when: always
+  script:
+    - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+    - REG_NAME=$(echo "$AZURE_CONTAINER_REGISTRY" | cut -d'.' -f1)
+    - |
+      keep_latest_10 () {
+        local repo="$1"
+        echo "Cleaning $repo in production ACR (keeping latest 10 tags)..."
+        tags=$(az acr repository show-tags --name "$REG_NAME" --repository "$repo" --orderby time_desc --output tsv | tail -n +11 || true)
+        if [ -n "$tags" ]; then
+          for t in $tags; do
+            echo "Deleting $repo:$t"
+            az acr repository delete --name "$REG_NAME" --image "$repo:$t" --yes || true
+          done
+        else
+          echo "Nothing to clean in $repo"
+        fi
+      }
+      keep_latest_10 "asset-mgmt-frontend"
+      keep_latest_10 "asset-mgmt-admin-frontend"
+      keep_latest_10 "asset-mgmt-backend"
+      keep_latest_10 "asset-mgmt-docs"
+
+# ===========================================================================
+# ON-PREMISES PIPELINE — branch: onpremise-deploy  OR  release tag: opvX.Y.Z
+# (Ported from the tested onpremauthentik branch — only branch name changed)
+#
+# Two ways to trigger this pipeline (both stay active — neither replaces the other):
+#
+#   1. Push to the `onpremise-deploy` branch (existing, unchanged behaviour):
+#        - Each build job is gated by a `changes:` filter — only components
+#          whose files changed are rebuilt.
+#        - deploy-onprem resolves the rest via `git diff` against the previous
+#          commit, falling back to whatever image is currently running for
+#          any component that didn't change.
+#        - Images tagged: onprem-<short-sha>  (+ latest)
+#
+#   2. Push a release tag matching `opvX.Y.Z` (e.g. opv1.0.0) — mirrors the
+#      production (`vX.Y.Z`) tagging strategy 1:1, but for the on-prem cluster:
+#        - NO `changes:` filters — every image (frontend, admin-frontend,
+#          backend, rfid-middleware) is built and pushed unconditionally,
+#          exactly like build-*-prod.
+#        - Images tagged: opvX.Y.Z  (i.e. the literal $CI_COMMIT_TAG, + latest)
+#        - deploy-onprem skips the git-diff logic entirely and deploys the
+#          freshly built opvX.Y.Z tag for every component.
+#        - "opv" = on-prem version — a distinct prefix from production's "v"
+#          tags so the two can never collide on the same tag pattern.
+#
+# Runs on a GitLab Shell Runner registered on the Azure VM (20.9.36.190).
+# The shell runner has direct access to:
+#   - Docker daemon    → builds and pushes images to Harbor locally (no hop)
+#   - kubectl          → deploys to the RKE2 cluster on the same VM
+#   - Harbor registry  → gwcharbor.duckdns.org
+#
+# One-time runner setup on the VM:
+#   1. GitLab → Project Settings → CI/CD → Runners → New project runner
+#   2. Set tag: onprem-shell  (uncheck "Run untagged jobs")
+#   3. On the VM:
+#        curl -L https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh | sudo bash
+#        sudo apt install gitlab-runner -y
+#        sudo gitlab-runner register \
+#          --non-interactive \
+#          --url https://gitlab.com \
+#          --token <RUNNER_TOKEN> \
+#          --executor shell \
+#          --description "onprem-vm-runner" \
+#          --tag-list "onprem-shell"
+#        sudo gitlab-runner start
+#
+# GitLab CI/CD Variables to add (Settings → CI/CD → Variables, scope: onprem):
+#   HARBOR_HOST      = gwcharbor.duckdns.org
+#   HARBOR_PROJECT   = asset-mgmt
+#   HARBOR_USER      = admin
+#   HARBOR_PASSWORD  = <harbor-admin-password>   [MASKED]
+#
+#   AWS_S3_PUBLIC_ENDPOINT_URL = <the MinIO host/port browsers can actually reach>
+#     ← substituted into backend-onprem.yaml's {{AWS_S3_PUBLIC_ENDPOINT_URL}}
+#     placeholder by deploy-onprem's sed step. This is baked into each tenant's
+#     Vault-stored MinIO config AT PROVISIONING TIME (see
+#     apps/multi_tenancy/services/onprem.py) — changing it later does NOT fix
+#     already-provisioned tenants; see backend/docs/onprem/minio_initial_setup.md
+#     ("Presigned download URLs point at minio:9000 and fail in the browser")
+#     for the manual per-tenant recovery procedure.
+#
+#   VITE_AUTHENTIK_BASE_URL  = https://gwconprem.duckdns.org         ← shared by both frontends, NO /auth suffix (OIDC issuer validation)
+#
+#   USER / tenant frontend (build-frontend-onprem) — CI variable names are
+#   UNPREFIXED; they map 1:1 onto the import.meta.env.VITE_AUTHENTIK_* keys
+#   frontend/src/components/AuthentikProvider.tsx actually reads:
+#   VITE_API_BASE_URL       = https://api-gwconprem.duckdns.org     ← dedicated API subdomain, NO /backend prefix.
+#     ingress-onprem.yaml's backend-ingress has no rewrite-target (unlike the
+#     shared-host dev/uat/production ingresses, which rewrite /backend away);
+#     Django's tenant API is mounted at plain api/v1/... (urls.py), so the base
+#     URL must be the bare origin.
+#   VITE_AUTHENTIK_APP_SLUG                 = ams                        (not read by app code — reference only)
+#   VITE_AUTHENTIK_CLIENT_ID                = <tenant Authentik client ID>
+#   VITE_AUTHENTIK_AUTHORITY                = <tenant provider authority>/application/o/ams/
+#   VITE_AUTHENTIK_POST_LOGOUT_REDIRECT_URI = <tenant app origin>/
+#   VITE_AUTHENTIK_REDIRECT_URI             = <tenant app origin>/callback          [optional — falls back to `${window.location.origin}/callback`]
+#   VITE_AUTHENTIK_SILENT_REDIRECT_URI      = <tenant app origin>/silent-renew.html [optional — falls back to `${window.location.origin}/silent-renew.html`]
+#   VITE_AUTHENTIK_SCOPE                    = openid email profile ams_claims       [optional — matches the code default already]
+#
+#   ADMIN frontend (build-admin-frontend-onprem) — different Authentik provider,
+#   different app origin. CI variable names are prefixed VITE_ADMIN_* so they
+#   never collide with the tenant frontend's variables above (both jobs share
+#   the same `onprem` CI/CD variable scope); the build script below re-maps
+#   each one onto the UNPREFIXED VITE_AUTHENTIK_* key that admin_frontend's
+#   code actually reads (admin_frontend/src/components/AuthentikProvider.tsx).
+#   NOTE: admin-env-config (configmap-onprem.yaml) does NOT override these at
+#   runtime — admin_frontend/index.html never loads env-config.js and no source
+#   file reads window.__env__, so editing that ConfigMap has zero effect. These
+#   CI vars are what actually ships; there is no runtime fallback for authority/client_id.
+#   VITE_ADMIN_API_BASE_URL                       = https://api-gwconprem.duckdns.org/admin-portal   ← Django mounts admin-portal API at admin-portal/api/v1/... (urls.py:145)
+#   VITE_ADMIN_AUTHENTIK_APP_SLUG                 = ams-admin            (not read by app code — reference only)
+#   VITE_ADMIN_AUTHENTIK_CLIENT_ID                = <admin Authentik client ID>
+#   VITE_ADMIN_AUTHENTIK_AUTHORITY                = <admin provider authority>/application/o/ams-admin/
+#   VITE_ADMIN_AUTHENTIK_POST_LOGOUT_REDIRECT_URI = <admin app origin>/admin/
+#   VITE_ADMIN_AUTHENTIK_REDIRECT_URI             = <admin app origin>/admin/callback           [optional — falls back to `${window.location.origin}/admin/callback`; verify against the admin basename/subdomain routing before relying on the fallback]
+#   VITE_ADMIN_AUTHENTIK_SILENT_REDIRECT_URI      = <admin app origin>/admin/silent-renew.html   [optional — falls back to `${window.location.origin}/admin/silent-renew.html`]
+#   VITE_ADMIN_AUTHENTIK_SCOPE                    = openid email profile offline_access ams_claims [optional — matches the code default already]
+# ===========================================================================
+
+
+.harbor-login-before: &harbor-login-before
+  # Shell executor uses the local Docker socket — unset the global DinD TCP
+  # endpoint (DOCKER_HOST: tcp://docker:2375) set for cloud jobs.
+  - unset DOCKER_HOST
+  - echo "=== Harbor Login ==="
+  - echo "$HARBOR_PASSWORD" | docker login "$HARBOR_HOST" --username "$HARBOR_USER" --password-stdin
+  - echo "✅ Harbor login successful"
+
+.onprem-changes: &onprem-changes
+  changes:
+    - frontend/**/*
+    - frontend/Dockerfile
+    - frontend/package*.json
+    - admin_frontend/**/*
+    - admin_frontend/Dockerfile
+    - admin_frontend/package*.json
+    - backend/**/*
+    - backend/Dockerfile
+    - backend/requirements.txt
+    - Infrastructure/IaC/kubernetes/**/*
+    - .gitlab-ci.yml
+
+# ---------------------------------------------------------------------------
+# BUILD: Frontend — on-prem → Harbor  (Authentik app:ams )
+# ---------------------------------------------------------------------------
+build-frontend-onprem:
+  stage: build
+  tags:
+    - onprem-shell
+  environment:
+    name: onprem
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^opv\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_BRANCH == "onpremise-deploy"
+      changes:
+        - frontend/**/*
+        - frontend/Dockerfile
+        - frontend/package*.json
+  before_script: *harbor-login-before
+  script:
+    - export TAG="${CI_COMMIT_TAG:-onprem-${CI_COMMIT_SHORT_SHA}}"
+    - export IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-frontend"
+    - |
+      # These are Vite build-time vars — baked into the static bundle at docker build.
+      # Only AUTHORITY / CLIENT_ID / REDIRECT_URI / SILENT_REDIRECT_URI /
+      # POST_LOGOUT_REDIRECT_URI / SCOPE are read by AuthentikProvider.tsx;
+      # BASE_URL and APP_SLUG are unused by app code (kept for reference only).
+      cat > frontend/.env <<EOF
+      VITE_AUTH_PROVIDER=authentik
+      VITE_API_BASE_URL=${VITE_API_BASE_URL}
+      VITE_AUTHENTIK_BASE_URL=${VITE_AUTHENTIK_BASE_URL}
+      VITE_AUTHENTIK_APP_SLUG=${VITE_AUTHENTIK_APP_SLUG}
+      VITE_AUTHENTIK_CLIENT_ID=${VITE_AUTHENTIK_CLIENT_ID}
+      VITE_AUTHENTIK_AUTHORITY=${VITE_AUTHENTIK_AUTHORITY}
+      VITE_AUTHENTIK_POST_LOGOUT_REDIRECT_URI=${VITE_AUTHENTIK_POST_LOGOUT_REDIRECT_URI}
+      VITE_AUTHENTIK_REDIRECT_URI=${VITE_AUTHENTIK_REDIRECT_URI}
+      VITE_AUTHENTIK_SILENT_REDIRECT_URI=${VITE_AUTHENTIK_SILENT_REDIRECT_URI}
+      VITE_AUTHENTIK_SCOPE=${VITE_AUTHENTIK_SCOPE:-openid email profile ams_claims}
+      EOF
+    - docker build --file frontend/Dockerfile --tag "${IMAGE}:${TAG}" --tag "${IMAGE}:latest" .
+    - docker push "${IMAGE}:${TAG}"
+    - docker push "${IMAGE}:latest"
+    - echo "✅ frontend pushed → ${IMAGE}:${TAG}"
+
+# ---------------------------------------------------------------------------
+# BUILD: Admin Frontend — on-prem → Harbor  (Authentik app  : ams-admin )
+# ---------------------------------------------------------------------------
+build-admin-frontend-onprem:
+  stage: build
+  tags:
+    - onprem-shell
+  environment:
+    name: onprem
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^opv\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_BRANCH == "onpremise-deploy"
+      changes:
+        - admin_frontend/**/*
+        - admin_frontend/Dockerfile
+        - admin_frontend/package*.json
+  before_script: *harbor-login-before
+  script:
+    - export TAG="${CI_COMMIT_TAG:-onprem-${CI_COMMIT_SHORT_SHA}}"
+    - export IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-admin-frontend"
+    - |
+      # Admin frontend uses a SEPARATE Authentik/ provider
+      # from the user frontend . Use the VITE_ADMIN_* variables.
+      #
+      # Auth0Provider.tsx reads VITE_AUTH0_DOMAIN / VITE_AUTH0_CLIENT_ID at build time.
+      # For on-prem we point the Auth0 SDK at Authentik's per-provider OIDC endpoint:
+      #   domain   = <host>/application/o/<app-slug>
+      #   clientId = aWxylxoYcuC1VD8Kyg1Z8lfQbKFBQ1KVJjhrtrBJ
+      # The SDK discovers the real authorize/token URLs from the well-known doc, so
+      # the redirect goes through Authentik transparently.
+      _ADMIN_APP_SLUG="${VITE_ADMIN_AUTHENTIK_APP_SLUG:-ams-admin}"
+      _ADMIN_CLIENT_ID="${VITE_ADMIN_AUTHENTIK_CLIENT_ID}"
+      _AUTHENTIK_HOST="${VITE_AUTHENTIK_BASE_URL#http://}"
+      _AUTHENTIK_HOST="${_AUTHENTIK_HOST#https://}"
+      cat > admin_frontend/.env <<EOF
+      VITE_AUTH_PROVIDER=authentik
+      VITE_API_BASE_URL=${VITE_ADMIN_API_BASE_URL}
+      VITE_AUTH0_DOMAIN=${_AUTHENTIK_HOST}/application/o/${_ADMIN_APP_SLUG}
+      VITE_AUTH0_CLIENT_ID=${_ADMIN_CLIENT_ID}
+      VITE_AUTHENTIK_BASE_URL=${VITE_AUTHENTIK_BASE_URL}
+      VITE_AUTHENTIK_APP_SLUG=${_ADMIN_APP_SLUG}
+      VITE_AUTHENTIK_CLIENT_ID=${_ADMIN_CLIENT_ID}
+      VITE_AUTHENTIK_AUTHORITY=${VITE_ADMIN_AUTHENTIK_AUTHORITY}
+      VITE_AUTHENTIK_POST_LOGOUT_REDIRECT_URI=${VITE_ADMIN_AUTHENTIK_POST_LOGOUT_REDIRECT_URI}
+      VITE_AUTHENTIK_REDIRECT_URI=${VITE_ADMIN_AUTHENTIK_REDIRECT_URI}
+      VITE_AUTHENTIK_SILENT_REDIRECT_URI=${VITE_ADMIN_AUTHENTIK_SILENT_REDIRECT_URI}
+      VITE_AUTHENTIK_SCOPE=${VITE_ADMIN_AUTHENTIK_SCOPE:-openid email profile offline_access ams_claims}
+      EOF
+    - docker build --file admin_frontend/Dockerfile --tag "${IMAGE}:${TAG}" --tag "${IMAGE}:latest" .
+    - docker push "${IMAGE}:${TAG}"
+    - docker push "${IMAGE}:latest"
+    - echo "✅ admin-frontend pushed → ${IMAGE}:${TAG}"
+
+# ---------------------------------------------------------------------------
+# BUILD: Backend — on-prem → Harbor
+# ---------------------------------------------------------------------------
+build-backend-onprem:
+  stage: build
+  tags:
+    - onprem-shell
+  environment:
+    name: onprem
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^opv\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_BRANCH == "onpremise-deploy"
+      changes:
+        - backend/**/*
+        - backend/Dockerfile
+        - backend/requirements.txt
+  before_script: *harbor-login-before
+  script:
+    - export TAG="${CI_COMMIT_TAG:-onprem-${CI_COMMIT_SHORT_SHA}}"
+    - export IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-backend"
+    - docker build --file backend/Dockerfile --tag "${IMAGE}:${TAG}" --tag "${IMAGE}:latest" .
+    - docker push "${IMAGE}:${TAG}"
+    - docker push "${IMAGE}:latest"
+    - echo "✅ backend pushed → ${IMAGE}:${TAG}"
+
+# ---------------------------------------------------------------------------
+# DEPLOY: On-prem Kubernetes cluster (shell runner, direct kubectl access)
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# BUILD: RFID Middleware - on-prem -> Harbor
+# ---------------------------------------------------------------------------
+
+build-rfid-middleware-onprem:
+  stage: build
+  tags:
+    - onprem-shell
+  environment:
+    name: onprem
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^opv\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_BRANCH == "onpremise-deploy"
+      changes:
+        - rfid-middleware/**/*
+  before_script: *harbor-login-before
+  script:
+    - export TAG="${CI_COMMIT_TAG:-onprem-${CI_COMMIT_SHORT_SHA}}"
+    - export IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-rfid-middleware"
+    - docker build --file rfid-middleware/Dockerfile --tag "${IMAGE}:${TAG}" --tag "${IMAGE}:latest" rfid-middleware
+    - docker push "${IMAGE}:${TAG}"
+    - docker push "${IMAGE}:latest"
+    - echo "RFID middleware pushed -> ${IMAGE}:${TAG}"
+
+deploy-onprem:
+  stage: deploy
+  tags:
+    - onprem-shell
+  environment:
+    name: onprem
+  needs:
+    - job: build-frontend-onprem
+      optional: true
+    - job: build-admin-frontend-onprem
+      optional: true
+    - job: build-backend-onprem
+      optional: true
+    - job: build-rfid-middleware-onprem
+      optional: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^opv\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_BRANCH == "onpremise-deploy"
+      <<: *onprem-changes
+  script:
+    - export TAG="${CI_COMMIT_TAG:-onprem-${CI_COMMIT_SHORT_SHA}}"
+    - export HARBOR="${HARBOR_HOST}/${HARBOR_PROJECT}"
+    - export K8S_DIR="Infrastructure/IaC/kubernetes"
+    - export NS="onprem"
+
+    - echo "=== Namespace ==="
+    - kubectl apply -f ${K8S_DIR}/namespace/namespace-onprem.yaml
+
+    - echo "=== Secrets (create if missing) ==="
+    - |
+      # harbor-pull-secret — allows Kubernetes to pull images from Harbor registry
+
+      echo "=== Harbor credential diagnostic ==="
+
+      HARBOR_PASSWORD_CLEAN="$(printf '%s' "${HARBOR_PASSWORD}" | tr -d '\r\n')"
+
+      echo "HARBOR_HOST=${HARBOR_HOST}"
+      echo "HARBOR_USER=${HARBOR_USER}"
+      echo "CI raw password length: ${#HARBOR_PASSWORD}"
+      echo "CI cleaned password length: ${#HARBOR_PASSWORD_CLEAN}"
+
+      kubectl create secret docker-registry harbor-pull-secret \
+        --docker-server="${HARBOR_HOST}" \
+        --docker-username="${HARBOR_USER}" \
+        --docker-password="${HARBOR_PASSWORD_CLEAN}" \
+        -n ${NS} \
+        --dry-run=client -o yaml | kubectl apply -f -
+      echo "✅ harbor-pull-secret applied"
+
+      kubectl get secret harbor-pull-secret -n ${NS} \
+        -o jsonpath='{.data.\.dockerconfigjson}' | \
+        base64 -d | \
+        python3 -c 'import sys,json,base64,hashlib; d=json.load(sys.stdin); a=next(iter(d["auths"].values()))["auth"]; p=base64.b64decode(a).decode().split(":",1)[1]; print("K8S pull-secret hash:", hashlib.sha256(p.encode()).hexdigest())'
+
+      # Attach to default service account so all pods in namespace can pull
+      kubectl patch serviceaccount default -n ${NS} \
+        -p '{"imagePullSecrets":[{"name":"harbor-pull-secret"}]}' || true
+      echo "✅ harbor-pull-secret attached to default service account"
+
+      # MinIO credentials used by backend for S3-compatible object storage
+      echo "=== MinIO backend secret ==="
+      kubectl create secret generic minio-backend-secret \
+        --from-literal=AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID}" \
+        --from-literal=AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY}" \
+        -n ${NS} \
+        --dry-run=client -o yaml | kubectl apply -f -
+      echo "✅ minio-backend-secret applied"
+
+      # authentik-secret — Authentik server secret key + cookie domain
+      if ! kubectl get secret authentik-secret -n ${NS} &>/dev/null; then
+        kubectl apply -f ${K8S_DIR}/secrets/authentik-secret-onprem.yaml
+      else
+        echo "authentik-secret exists — skipping (rotate manually if needed)"
+      fi
+
+      echo "=== Update Authentik backend secret ==="
+
+      kubectl patch secret authentik-backend-secret \
+        -n ${NS} \
+        --type merge \
+        -p "{\"stringData\":{\"AUTHENTIK_API_TOKEN\":\"${AUTHENTIK_API_TOKEN}\",\"AUTHENTIK_CLIENT_ID\":\"${VITE_AUTHENTIK_CLIENT_ID}\",\"AUTHENTIK_ADMIN_CLIENT_ID\":\"${VITE_ADMIN_AUTHENTIK_CLIENT_ID}\"}}"
+
+      echo "✅ authentik-backend-secret updated"
+      # Required application secrets — must be pre-created once via:
+      #   kubectl apply -f ${K8S_DIR}/secrets/onprem-app-secrets-template.yaml
+      for SECRET in database-secret redis-secret frontend-secrets rabbitmq-secret; do
+        if ! kubectl get secret "${SECRET}" -n ${NS} &>/dev/null; then
+          echo "ERROR: Required secret ${SECRET} is missing."
+          echo "Run: kubectl apply -f ${K8S_DIR}/secrets/onprem-app-secrets-template.yaml"
+          echo "Then fill in real values and re-run the pipeline."
+          exit 1
+        fi
+      done
+      echo "✅ All required secrets are present."
+
+    - echo "=== Apply on-prem ConfigMaps ==="
+    - |
+      sed \
+        -e "s|{{VITE_ADMIN_API_BASE_URL}}|${VITE_ADMIN_API_BASE_URL}|g" \
+        -e "s|{{VITE_AUTHENTIK_BASE_URL}}|${VITE_AUTHENTIK_BASE_URL}|g" \
+        -e "s|{{VITE_ADMIN_AUTHENTIK_APP_SLUG}}|${VITE_ADMIN_AUTHENTIK_APP_SLUG}|g" \
+        -e "s|{{VITE_ADMIN_AUTHENTIK_CLIENT_ID}}|${VITE_ADMIN_AUTHENTIK_CLIENT_ID}|g" \
+        -e "s|{{VITE_ADMIN_AUTHENTIK_POST_LOGOUT_REDIRECT_URI}}|${VITE_ADMIN_AUTHENTIK_POST_LOGOUT_REDIRECT_URI}|g" \
+        ${K8S_DIR}/configmap/configmap-onprem.yaml | kubectl apply -f -
+
+    # ── Stage 1: Infrastructure ────────────────────────────────────────────
+    - echo "=== Databases and cache ==="
+    - kubectl apply -f ${K8S_DIR}/databases/postgres-onprem.yaml
+    - kubectl apply -f ${K8S_DIR}/cache/redis-onprem.yaml
+    - |
+      echo "Waiting for infrastructure pods to be Ready..."
+      kubectl rollout status deployment/postgres  -n ${NS} --timeout=120s \
+        || kubectl rollout status statefulset/postgres  -n ${NS} --timeout=120s \
+        || echo "WARN: postgres rollout status inconclusive — continuing"
+      kubectl rollout status deployment/redis     -n ${NS} --timeout=120s \
+        || kubectl rollout status statefulset/redis     -n ${NS} --timeout=120s \
+        || echo "WARN: redis rollout status inconclusive — continuing"
+      echo "✅ Infrastructure ready"
+
+    # -- Stage 1b: RFID infrastructure ------------------------------------------
+    - echo "=== Deploy RabbitMQ and Mosquitto ==="
+    - kubectl apply -f ${K8S_DIR}/rabbitmq/rabbitmq-onprem.yaml
+    - kubectl apply -f ${K8S_DIR}/mqtt/mqtt-onprem.yaml
+    - |
+      echo "Waiting for RabbitMQ and Mosquitto..."
+      kubectl rollout status deployment/rabbitmq-deployment -n ${NS} --timeout=180s
+      kubectl rollout status deployment/mosquitto-deployment -n ${NS} --timeout=180s
+      echo "RabbitMQ and Mosquitto ready"
+
+    # ── Stage 2: Authentik ──────────────────────────────────────────────────
+    # Must come before backend: backend reads OIDC discovery from Authentik at startup.
+    # The authentik-onprem.yaml init container auto-creates the "authentik" DB
+    # on the shared postgres using database-secret credentials.
+    - echo "=== Deploy Authentik (before backend — OIDC provider must be up first) ==="
+    - kubectl apply -f ${K8S_DIR}/authentik/authentik-onprem.yaml
+    - |
+      echo "Waiting for Authentik server (runs DB migrations on first boot — allow 3 min)..."
+      kubectl rollout status deployment/authentik-server-deployment -n ${NS} --timeout=300s \
+        || echo "WARN: authentik-server timed out — check: kubectl logs -n ${NS} -l app=authentik,component=server"
+      kubectl rollout status deployment/authentik-worker-deployment -n ${NS} --timeout=120s \
+        || echo "WARN: authentik-worker timed out — check: kubectl logs -n ${NS} -l app=authentik,component=worker"
+      echo "✅ Authentik ready"
+
+    # ── Stage 3: Resolve images ────────────────────────────────────────────
+    - echo "=== Resolve images (new build or keep running image) ==="
+    - |
+      get_current() {
+        kubectl get deployment "$1" -n ${NS} \
+          -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null \
+          || echo "${HARBOR}/$2:latest"
+      }
+      if [ -n "${CI_COMMIT_TAG}" ]; then
+        # opvX.Y.Z release tag — mirrors deploy-prod: every image was rebuilt
+        # unconditionally by the build-*-onprem jobs above, so deploy the
+        # freshly built tag for every component, no git-diff needed.
+        echo "Tag-triggered deploy (${CI_COMMIT_TAG}) — deploying freshly built images for all components."
+        FRONTEND_IMAGE="${HARBOR}/asset-mgmt-frontend:${TAG}"
+        ADMIN_FRONTEND_IMAGE="${HARBOR}/asset-mgmt-admin-frontend:${TAG}"
+        BACKEND_IMAGE="${HARBOR}/asset-mgmt-backend:${TAG}"
+        RFID_MIDDLEWARE_IMAGE="${HARBOR}/asset-mgmt-rfid-middleware:${TAG}"
+      else
+        DIFF=$(git diff --name-only "${CI_COMMIT_BEFORE_SHA}" "${CI_COMMIT_SHA}" 2>/dev/null || echo "")
+        echo "$DIFF" | grep -qE '^frontend/'       && FRONTEND_IMAGE="${HARBOR}/asset-mgmt-frontend:${TAG}"             || FRONTEND_IMAGE=$(get_current frontend-deployment asset-mgmt-frontend)
+        echo "$DIFF" | grep -qE '^admin_frontend/' && ADMIN_FRONTEND_IMAGE="${HARBOR}/asset-mgmt-admin-frontend:${TAG}" || ADMIN_FRONTEND_IMAGE=$(get_current admin-frontend-deployment asset-mgmt-admin-frontend)
+        echo "$DIFF" | grep -qE '^backend/'        && BACKEND_IMAGE="${HARBOR}/asset-mgmt-backend:${TAG}"               || BACKEND_IMAGE=$(get_current backend-deployment asset-mgmt-backend)
+        echo "$DIFF" | grep -qE '^rfid-middleware/' && RFID_MIDDLEWARE_IMAGE="${HARBOR}/asset-mgmt-rfid-middleware:${TAG}" || RFID_MIDDLEWARE_IMAGE=$(get_current rfid-middleware-deployment asset-mgmt-rfid-middleware)
+      fi
+      echo "FRONTEND_IMAGE       = ${FRONTEND_IMAGE}"
+      echo "ADMIN_FRONTEND_IMAGE = ${ADMIN_FRONTEND_IMAGE}"
+      echo "BACKEND_IMAGE        = ${BACKEND_IMAGE}"
+      echo "RFID_MIDDLEWARE_IMAGE = ${RFID_MIDDLEWARE_IMAGE}"
+
+    # ── Stage 4: Backend + Celery ──────────────────────────────────────────
+    - echo "=== Deploy backend ==="
+    - |
+      sed -e "s|{{BACKEND_IMAGE}}|${BACKEND_IMAGE}|g" \
+          -e "s|{{AWS_S3_PUBLIC_ENDPOINT_URL}}|${AWS_S3_PUBLIC_ENDPOINT_URL}|g" \
+          ${K8S_DIR}/backend/backend-onprem.yaml | kubectl apply -f -
+    - |
+      kubectl rollout status deployment/backend-deployment -n ${NS} --timeout=300s \
+        || echo "WARN: backend timed out — check: kubectl logs -n ${NS} -l app=backend"
+
+    - echo "=== Deploy Celery workers ==="
+    - |
+      [ -f ${K8S_DIR}/backend/celery-worker-onprem.yaml ] && \
+        kubectl apply -f ${K8S_DIR}/backend/celery-worker-onprem.yaml || true
+      [ -f ${K8S_DIR}/backend/celery-beat-onprem.yaml ] && \
+        kubectl apply -f ${K8S_DIR}/backend/celery-beat-onprem.yaml || true
+      kubectl rollout status deployment/celery-worker-deployment -n ${NS} --timeout=180s \
+        || echo "WARN: celery-worker timed out — check: kubectl logs -n ${NS} -l app=celery-worker"
+      kubectl rollout status deployment/celery-beat-deployment -n ${NS} --timeout=120s \
+        || echo "WARN: celery-beat timed out — check: kubectl logs -n ${NS} -l app=celery-beat"
+
+    # -- Stage 4b: RFID applications --------------------------------------------
+    - echo "=== Deploy RFID middleware and async worker ==="
+    - |
+      sed -e "s|{{RFID_MIDDLEWARE_IMAGE}}|${RFID_MIDDLEWARE_IMAGE}|g" \
+          ${K8S_DIR}/rfid/rfid-middleware-onprem.yaml | kubectl apply -f -
+
+      sed -e "s|{{BACKEND_IMAGE}}|${BACKEND_IMAGE}|g" \
+          ${K8S_DIR}/rfid/rfid-async-worker-onprem.yaml | kubectl apply -f -
+
+      kubectl rollout status deployment/rfid-middleware-deployment -n ${NS} --timeout=180s
+      kubectl rollout status deployment/rfid-async-worker-deployment -n ${NS} --timeout=180s
+      echo "RFID middleware and async worker ready"
+
+    # ── Stage 5: Frontends ─────────────────────────────────────────────────
+    - echo "=== Deploy frontends ==="
+    - |
+      sed -e "s|{{FRONTEND_IMAGE}}|${FRONTEND_IMAGE}|g" \
+          -e "s|{{DEPLOYMENT_TIMESTAMP}}|$(date -u +%Y%m%d%H%M%S)|g" \
+          -e "s|{{BUILD_VERSION}}|${TAG}|g" \
+          ${K8S_DIR}/frontend/frontend-onprem.yaml | kubectl apply -f -
+
+      sed -e "s|{{ADMIN_FRONTEND_IMAGE}}|${ADMIN_FRONTEND_IMAGE}|g" \
+          -e "s|{{DEPLOYMENT_TIMESTAMP}}|$(date -u +%Y%m%d%H%M%S)|g" \
+          -e "s|{{BUILD_VERSION}}|${TAG}|g" \
+          ${K8S_DIR}/frontend/admin-frontend-onprem.yaml | kubectl apply -f -
+
+      kubectl rollout status deployment/frontend-deployment -n ${NS} --timeout=180s \
+        || echo "WARN: frontend timed out — check: kubectl logs -n ${NS} -l app=asset-mgmt-frontend"
+      kubectl rollout status deployment/admin-frontend-deployment -n ${NS} --timeout=180s \
+        || echo "WARN: admin-frontend timed out — check: kubectl logs -n ${NS} -l app=asset-mgmt-admin-frontend"
+
+    - echo "=== Deploy on-prem TLS proxy ==="
+    - kubectl apply -f ${K8S_DIR}/tls/tls-proxy-onprem.yaml
+    - kubectl rollout restart deployment/onprem-tls-proxy -n ${NS}
+    - kubectl rollout status deployment/onprem-tls-proxy -n ${NS} --timeout=180s
+
+    - echo "=== Apply ingress ==="
+    - kubectl apply -f ${K8S_DIR}/ingress/ingress-onprem.yaml
+
+    - echo "=== Summary ==="
+    - kubectl get pods    -n ${NS}
+    - kubectl get ingress -n ${NS}
+    - echo "✅ On-prem deploy done → https://gwconprem.duckdns.org"
+
+# ---------------------------------------------------------------------------
+# CLEANUP: Prune old Harbor images (keep latest 10 per repo)
+# ---------------------------------------------------------------------------
+cleanup-onprem-harbor:
+  stage: cleanup
+  tags:
+    - onprem-shell
+  environment:
+    name: onprem
+  needs:
+    - job: deploy-onprem
+      optional: true
+  when: always
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^opv\d+\.\d+\.\d+/
+      when: always
+    - if: $CI_COMMIT_BRANCH == "onpremise-deploy"
+      when: always
+  script:
+    - |
+      harbor_prune() {
+        local repo="$1"
+        echo "Pruning Harbor: ${HARBOR_PROJECT}/${repo} (keep latest 10)"
+        digests=$(curl -sf -u "${HARBOR_USER}:${HARBOR_PASSWORD}" \
+          "https://${HARBOR_HOST}/api/v2.0/projects/${HARBOR_PROJECT}/repositories/$(python3 -c "import urllib.parse; print(urllib.parse.quote('${repo}', safe=''))")/artifacts?sort=-push_time&page_size=100" \
+          | python3 -c "import sys,json; [print(a['digest']) for a in json.load(sys.stdin)[10:]]" 2>/dev/null || true)
+        for digest in $digests; do
+          echo "  Deleting digest ${digest}"
+          curl -sf -u "${HARBOR_USER}:${HARBOR_PASSWORD}" -X DELETE \
+            "https://${HARBOR_HOST}/api/v2.0/projects/${HARBOR_PROJECT}/repositories/$(python3 -c "import urllib.parse; print(urllib.parse.quote('${repo}', safe=''))")/artifacts/${digest}" || true
+        done
+      }
+      harbor_prune "asset-mgmt-frontend"
+      harbor_prune "asset-mgmt-admin-frontend"
+      harbor_prune "asset-mgmt-backend"
+    - echo "✅ Harbor cleanup done"
+# ===========================================================================
+# DKB CI/CD - Dukhan Bank (release tags: dkbvX.Y.Z)
+# ===========================================================================
+build-backend-dkb:
+  stage: build
+  tags:
+    - onprem-shell
+  environment:
+    name: dkb
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^dkbv\d+\.\d+\.\d+$/'
+  variables:
+    DKB_BACKEND_BASE_TAG: "3.12-v2"
+  before_script: *harbor-login-before
+  script:
+    - |
+      set -eu
+      IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-backend"
+      BASE_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/backend-base:${DKB_BACKEND_BASE_TAG}"
+      docker build \
+        -f dkb/backend.Dockerfile \
+        --build-arg BASE_IMAGE="${BASE_IMAGE}" \
+        -t "${IMAGE}:${CI_COMMIT_TAG}" .
+      docker push "${IMAGE}:${CI_COMMIT_TAG}"
+      echo "DKB backend image pushed successfully"
+# DKB Frontend - Authentik configuration is embedded at build time
+build-frontend-dkb:
+  stage: build
+  tags:
+    - onprem-shell
+  environment:
+    name: dkb
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^dkbv\d+\.\d+\.\d+$/'
+  before_script: *harbor-login-before
+  script:
+    - |
+      set -eu
+      : "${VITE_API_BASE_URL:?Missing VITE_API_BASE_URL}"
+      : "${VITE_AUTHENTIK_BASE_URL:?Missing VITE_AUTHENTIK_BASE_URL}"
+      : "${VITE_AUTHENTIK_CLIENT_ID:?Missing VITE_AUTHENTIK_CLIENT_ID}"
+      : "${VITE_AUTHENTIK_AUTHORITY:?Missing VITE_AUTHENTIK_AUTHORITY}"
+      cat > frontend/.env <<EOF
+      VITE_AUTH_PROVIDER=authentik
+      VITE_API_BASE_URL=${VITE_API_BASE_URL}
+      VITE_AUTHENTIK_BASE_URL=${VITE_AUTHENTIK_BASE_URL}
+      VITE_AUTHENTIK_APP_SLUG=${VITE_AUTHENTIK_APP_SLUG:-ams}
+      VITE_AUTHENTIK_CLIENT_ID=${VITE_AUTHENTIK_CLIENT_ID}
+      VITE_AUTHENTIK_AUTHORITY=${VITE_AUTHENTIK_AUTHORITY}
+      VITE_AUTHENTIK_POST_LOGOUT_REDIRECT_URI=${VITE_AUTHENTIK_POST_LOGOUT_REDIRECT_URI:-}
+      VITE_AUTHENTIK_REDIRECT_URI=${VITE_AUTHENTIK_REDIRECT_URI:-}
+      VITE_AUTHENTIK_SILENT_REDIRECT_URI=${VITE_AUTHENTIK_SILENT_REDIRECT_URI:-}
+      VITE_AUTHENTIK_SCOPE=${VITE_AUTHENTIK_SCOPE:-openid email profile ams_claims}
+      VITE_WS_BASE_URL=
+      VITE_WS_NOTIFICATIONS_PATH=/ws/events/
+      VITE_WS_RFID_PATH=/ws/rfid-scans/
+      VITE_WS_AUTH_TOKEN_PARAM=token
+      VITE_USER_GUIDE_URL=${DKB_VITE_USER_GUIDE_URL:-}
+      EOF
+      echo "Empty VITE vars:"; grep -E '^[A-Z0-9_]+=$' frontend/.env | cut -d= -f1 || true
+      IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-frontend"
+      docker build -f dkb/frontend.Dockerfile \
+        --build-arg DEPS_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/frontend-deps:${DKB_FRONTEND_DEPS_TAG:-v1}" \
+        --build-arg NGINX_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/nginx:${DKB_NGINX_TAG:-alpine-v1}" \
+        -t "${IMAGE}:${CI_COMMIT_TAG}" .
+      docker push "${IMAGE}:${CI_COMMIT_TAG}"
+      echo "DKB frontend image pushed successfully"
+# DKB Admin Frontend - separate Authentik provider
+build-admin-frontend-dkb:
+  stage: build
+  tags:
+    - onprem-shell
+  environment:
+    name: dkb
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^dkbv\d+\.\d+\.\d+$/'
+  before_script: *harbor-login-before
+  script:
+    - |
+      set -eu
+      : "${VITE_ADMIN_API_BASE_URL:?Missing admin API URL}"
+      : "${VITE_AUTHENTIK_BASE_URL:?Missing Authentik URL}"
+      : "${VITE_ADMIN_AUTHENTIK_CLIENT_ID:?Missing admin client ID}"
+      : "${VITE_ADMIN_AUTHENTIK_AUTHORITY:?Missing admin authority}"
+
+      ADMIN_APP_SLUG="${VITE_ADMIN_AUTHENTIK_APP_SLUG:-ams-admin}"
+      AUTHENTIK_HOST="${VITE_AUTHENTIK_BASE_URL#http://}"
+      AUTHENTIK_HOST="${AUTHENTIK_HOST#https://}"
+
+      cat > admin_frontend/.env <<EOF
+      VITE_AUTH_PROVIDER=authentik
+      VITE_API_BASE_URL=${VITE_ADMIN_API_BASE_URL}
+      VITE_AUTH0_DOMAIN=${AUTHENTIK_HOST}/application/o/${ADMIN_APP_SLUG}
+      VITE_AUTH0_CLIENT_ID=${VITE_ADMIN_AUTHENTIK_CLIENT_ID}
+      VITE_AUTHENTIK_BASE_URL=${VITE_AUTHENTIK_BASE_URL}
+      VITE_AUTHENTIK_APP_SLUG=${ADMIN_APP_SLUG}
+      VITE_AUTHENTIK_CLIENT_ID=${VITE_ADMIN_AUTHENTIK_CLIENT_ID}
+      VITE_AUTHENTIK_AUTHORITY=${VITE_ADMIN_AUTHENTIK_AUTHORITY}
+      VITE_AUTHENTIK_POST_LOGOUT_REDIRECT_URI=${VITE_ADMIN_AUTHENTIK_POST_LOGOUT_REDIRECT_URI:-}
+      VITE_AUTHENTIK_REDIRECT_URI=${VITE_ADMIN_AUTHENTIK_REDIRECT_URI:-}
+      VITE_AUTHENTIK_SILENT_REDIRECT_URI=${VITE_ADMIN_AUTHENTIK_SILENT_REDIRECT_URI:-}
+      VITE_AUTHENTIK_SCOPE=${VITE_ADMIN_AUTHENTIK_SCOPE:-openid email profile offline_access ams_claims}
+      EOF
+
+      IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-admin-frontend"
+      docker build -f dkb/admin-frontend.Dockerfile \
+        --build-arg DEPS_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/admin-frontend-deps:${DKB_ADMIN_FRONTEND_DEPS_TAG:-v1}" \
+        --build-arg NGINX_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/nginx:${DKB_NGINX_TAG:-alpine-v1}" \
+        -t "${IMAGE}:${CI_COMMIT_TAG}" .
+      docker push "${IMAGE}:${CI_COMMIT_TAG}"
+      echo "DKB admin frontend image pushed successfully"
+# DKB RFID Middleware - build and push to Harbor
+build-rfid-middleware-dkb:
+  stage: build
+  tags:
+    - onprem-shell
+  environment:
+    name: dkb
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^dkbv\d+\.\d+\.\d+$/'
+  before_script: *harbor-login-before
+  script:
+    - |
+      set -eu
+      : "${HARBOR_HOST:?Missing HARBOR_HOST}"
+      : "${HARBOR_PROJECT:?Missing HARBOR_PROJECT}"
+      : "${CI_COMMIT_TAG:?Missing release tag}"
+
+      IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-rfid-middleware"
+
+      docker build \
+        --file dkb/rfid-middleware.Dockerfile \
+        --build-arg BASE_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/rfid-base:${DKB_RFID_BASE_TAG:-v1}" \
+        --tag "${IMAGE}:${CI_COMMIT_TAG}" \
+        rfid-middleware
+
+      docker push "${IMAGE}:${CI_COMMIT_TAG}"
+
+      echo "DKB RFID middleware image pushed successfully"
+# DKB AMS deployment - existing infrastructure is preserved
+deploy-ams-dkb:
+  stage: deploy
+  tags:
+    - onprem-shell
+  environment:
+    name: dkb
+  resource_group: dkb-deployment
+  needs:
+    - build-backend-dkb
+    - build-frontend-dkb
+    - build-admin-frontend-dkb
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^dkbv\d+\.\d+\.\d+$/'
+  script:
+    - |
+      set -eu
+      export NAMESPACE="dkb"
+      export BUILD_VERSION="${CI_COMMIT_TAG}"
+      export BACKEND_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-backend:${CI_COMMIT_TAG}"
+      export FRONTEND_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-frontend:${CI_COMMIT_TAG}"
+      export ADMIN_FRONTEND_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-admin-frontend:${CI_COMMIT_TAG}"
+      export S3_PUBLIC_URL="${DKB_S3_PUBLIC_URL:?Missing DKB_S3_PUBLIC_URL}"
+      export MQTT_PUBLIC_HOST="${DKB_MQTT_PUBLIC_HOST:?Missing DKB_MQTT_PUBLIC_HOST}"
+      export ADMIN_APP_SLUG="${VITE_ADMIN_AUTHENTIK_APP_SLUG:-ams-admin}"
+      export ADMIN_CLIENT_ID="${VITE_ADMIN_AUTHENTIK_CLIENT_ID:?Missing admin client ID}"
+
+      bash Infrastructure/onprem-poc-dkb/scripts/10-install-ams.sh
+# DKB RFID deployment - reuse existing DKB deployment script
+deploy-rfid-dkb:
+  stage: deploy
+  tags:
+    - onprem-shell
+  environment:
+    name: dkb
+  resource_group: dkb-deployment
+  needs:
+    - deploy-ams-dkb
+    - build-rfid-middleware-dkb
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^dkbv\d+\.\d+\.\d+$/'
+  script:
+    - |
+      set -eu
+      export NAMESPACE="dkb"
+      export SKIP_INFRA_APPLY=1
+      export BACKEND_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-backend:${CI_COMMIT_TAG}"
+      export RFID_MIDDLEWARE_IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/asset-mgmt-rfid-middleware:${CI_COMMIT_TAG}"
+
+      bash Infrastructure/onprem-poc-dkb/scripts/12-install-rfid-stack.sh

@@ -1,0 +1,123 @@
+# Asset Management System - Development Environment Configuration
+# This file contains environment-specific variables for the DEVELOPMENT environment
+
+# General Configuration
+resource_prefix = "assetmgmt"
+location       = "East US"
+environment    = "development"
+
+tags = {
+  Project     = "Asset Management System"
+  Environment = "development"
+  ManagedBy   = "Terraform"
+  Owner       = "DevOps Team"
+  CostCenter  = "IT-Development"
+  Branch      = "develop"
+}
+
+# Networking Configuration
+vnet_address_space = ["10.0.0.0/16"]
+
+subnet_configs = {
+  "aks-nodes" = {
+    address_prefixes  = ["10.0.1.0/24"]
+    service_endpoints = ["Microsoft.Storage", "Microsoft.KeyVault", "Microsoft.ContainerRegistry"]
+  }
+  "private-endpoints" = {
+    address_prefixes  = ["10.0.2.0/24"]
+    service_endpoints = ["Microsoft.Storage", "Microsoft.KeyVault"]
+  }
+}
+
+# Container Registry Configuration - Development
+acr_sku                      = "Standard"
+acr_admin_enabled           = false  # Use managed identity instead
+acr_retention_policy_enabled = true
+acr_retention_policy_days   = 7
+acr_trust_policy_enabled    = false
+
+# Geo-replication not needed for development
+acr_georeplications = []
+
+# Webhook configuration (optional for CI/CD)
+acr_webhook_enabled     = false
+acr_webhook_service_uri = ""
+acr_webhook_scope      = ""
+acr_webhook_actions    = ["push"]
+acr_webhook_custom_headers = {}
+
+# Storage Configuration - Development
+storage_account_tier             = "Standard"
+storage_account_replication_type = "LRS"  # Locally redundant storage for dev
+storage_enable_public_access     = true  # Changed from false - allows network access
+
+# Network access for storage - Development
+storage_allowed_ip_ranges  = []  # Add your office/VPN IPs if needed
+storage_allowed_subnet_ids = []  # Will be populated with AKS subnet
+
+# Soft delete configuration - Development
+storage_blob_soft_delete_retention_days      = 7
+storage_container_soft_delete_retention_days = 7
+storage_file_share_quota_gb                  = 50  # Smaller quota for dev
+
+# Private endpoint for storage - Development
+storage_enable_private_endpoint = false  # Can be false for dev to reduce costs
+
+# Kubernetes Configuration - Development
+kubernetes_version = "1.30.12"
+
+# Default node pool configuration - Development (smaller resources)
+aks_node_count          = 2
+aks_node_vm_size       = "Standard_D2s_v3"
+aks_enable_auto_scaling = true
+aks_min_node_count     = 1
+aks_max_node_count     = 5
+aks_max_pods_per_node  = 30
+aks_os_disk_size_gb    = 128
+aks_os_disk_type       = "Managed"
+
+# Network configuration for AKS
+aks_network_plugin = "azure"
+aks_network_policy = "azure"
+aks_dns_service_ip = "10.0.0.10"
+aks_service_cidr   = "10.0.0.0/16"
+aks_outbound_type  = "loadBalancer"
+
+# RBAC configuration
+aks_admin_group_object_ids = []  # Add Azure AD group IDs for admin access
+aks_azure_rbac_enabled     = true
+
+# Add-ons - Development
+aks_log_analytics_workspace_id          = ""  # Will use created workspace
+aks_azure_policy_enabled                = true
+aks_key_vault_secrets_provider_enabled  = false
+
+# Maintenance window - Development
+aks_maintenance_window_enabled = true
+aks_maintenance_window_day     = "Sunday"
+aks_maintenance_window_hours   = [2, 3, 4]
+
+# Auto-upgrade configuration - Development
+aks_automatic_channel_upgrade = "stable"
+aks_node_os_channel_upgrade   = "NodeImage"
+
+# Additional application node pool - Development (disabled to save costs)
+aks_create_app_node_pool = false
+aks_app_node_vm_size    = "Standard_D2s_v3"
+aks_app_node_count      = 1
+aks_app_min_node_count  = 1
+aks_app_max_node_count  = 3
+aks_app_node_taints     = []
+
+# Log Analytics Configuration - Development
+create_log_analytics_workspace = true
+log_analytics_retention_days   = 30
+
+# Key Vault Secrets (set via environment variables or Azure Key Vault)
+# These should NOT be committed to version control
+# Set via: export TF_VAR_database_connection_string="..."
+# database_connection_string = ""
+# redis_connection_string = ""
+# jwt_secret_key = ""
+# auth0_client_secret = ""
+# auth0_management_client_secret = ""

@@ -1,0 +1,43 @@
+.assetDetWrapper{
+    padding: 0px 20px 20px;
+    .assetDetContainer{
+        min-height: 100px;
+        padding: 20px;
+        h4{
+            margin-bottom: 15px;
+        }
+        h5{
+            margin-top: 3px;
+        }
+        .assetBasic{
+            padding-bottom: 20px;
+            margin-bottom: 20px;
+            .assetImage {
+                width: 100px;
+                height: 64px;
+                object-fit: cover;
+                max-width: 100px;
+                border-radius: 4px;
+            }
+        }
+    }
+}
+
+.orgDetContainer {
+  min-height: 100px;
+  padding: 20px;
+  background-color: #fff;
+  border-radius: 10px;
+  h4 {
+    margin-bottom: 15px;
+  }
+  h5 {
+    margin-top: 3px;
+    word-break: break-word;
+  }
+
+  .orgBasic {
+    padding-bottom: 20px;
+    margin-bottom: 20px;
+  }
+}

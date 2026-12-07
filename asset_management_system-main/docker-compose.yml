@@ -1,0 +1,133 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    container_name: backend_ams_instance
+    command: >
+      sh -c "
+          python manage.py runserver 0.0.0.0:8000"
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      - admin_db
+      - db
+      - redis
+    env_file:
+      - ./backend/.env_docker
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development
+    networks:
+      - default
+      - ams-network
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    command: celery -A asset_management_system worker -l info
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - admin_db
+      - db
+      - redis
+    env_file:
+      - ./backend/.env_docker
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development
+    networks:
+      - default
+      - ams-network
+
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    command: celery -A asset_management_system beat -l info
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - admin_db
+      - db
+      - redis
+    env_file:
+      - ./backend/.env_docker
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development
+    networks:
+      - default
+      - ams-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.local
+    container_name: frontend_ams_instance
+    command: npm run dev
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    env_file:
+      - ./frontend/.env_docker
+    environment:
+      - CHOKIDAR_USEPOLLING=true
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+
+  docs:
+    build:
+      context: .
+      dockerfile: ./Dockerfile
+    container_name: docs_ams_instance
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./docs:/docs/docs
+      - ./mkdocs.yml:/docs/mkdocs.yml
+    restart: unless-stopped
+
+  db:
+    image: postgres:13
+    container_name: postgres_ams_instance
+    volumes:
+      - postgres_data:/var/lib/postgresql/data/
+    environment:
+      - POSTGRES_DB=asset_management
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    ports:
+      - "5432:5432"
+
+  admin_db:
+    image: postgres:16-alpine
+    container_name: postgres_admin_ams_instance
+    volumes:
+      - postgres_admin_data:/var/lib/postgresql/data/
+    environment:
+      - POSTGRES_DB=asset_management_admin
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    ports:
+      - "5433:5432"
+
+  redis:
+    image: redis:6
+    container_name: redis_ams_instance
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+
+volumes:
+  postgres_data:
+  postgres_admin_data:
+  redis_data:
+
+networks:
+  ams-network:
+    name: ams-network

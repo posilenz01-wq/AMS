@@ -1,0 +1,104 @@
+.orgDetWrapper {
+  padding: 0 20px 20px;
+}
+
+.orgDetContainer {
+  min-height: 100px;
+  padding: 20px;
+  background-color: #fff;
+  border-radius: 10px;
+  h4 {
+    margin-bottom: 15px;
+  }
+  h5 {
+    margin-top: 3px;
+    word-break: break-word;
+  }
+
+  .orgBasic {
+    padding-bottom: 20px;
+    margin-bottom: 20px;
+  }
+}
+
+/* Flex and layout utilities */
+.d_flex {
+  display: flex;
+  gap: 20px;
+  flex-wrap: nowrap;
+
+  &.wrap {
+    flex-wrap: wrap;
+  }
+}
+
+.col {
+  flex: 1;
+  min-width: 180px;
+}
+
+.col_50 {
+  width: 48%;
+  min-width: 300px;
+}
+
+.col_33 {
+  width: 32%;
+  min-width: 250px;
+}
+
+.label {
+  font-weight: 500;
+  font-size: 0.875rem;
+  color: #555;
+  display: block;
+  margin-bottom: 4px;
+}
+
+.body1 {
+  font-size: 1rem;
+  color: #333;
+}
+
+.border_bottom {
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 15px;
+  margin-bottom: 15px;
+}
+
+.mt_10 {
+  margin-top: 10px;
+}
+.mb_10 {
+  margin-bottom: 10px;
+}
+.mt_20 {
+  margin-top: 20px;
+}
+.mt_30 {
+  margin-top: 30px;
+}
+.pb_30 {
+  padding-bottom: 30px;
+}
+.pt_30 {
+  padding-top: 30px;
+}
+
+.empty_state {
+  padding: 10px;
+  background: #f8f8f8;
+  border: 1px dashed #ccc;
+  text-align: center;
+  border-radius: 6px;
+}
+
+.status_active {
+  color: green;
+  font-weight: bold;
+}
+
+.status_inactive {
+  color: red;
+  font-weight: bold;
+}

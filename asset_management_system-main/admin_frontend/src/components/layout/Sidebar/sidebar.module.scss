@@ -1,0 +1,627 @@
+// sidebar.module.scss (admin) — Fixed: only active item is green, rest are black
+
+.appLogo {
+  margin-bottom: 10px;
+  position: relative;
+  min-height: 50px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &.collapsed {
+    padding: 15px 8px;
+    min-height: 80px;
+
+    img {
+      width: 32px !important;
+      height: auto;
+    }
+  }
+
+  img {
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    max-width: 100px;
+    height: auto;
+  }
+
+  button {
+    margin-top: 15px;
+    white-space: nowrap;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    opacity: 1;
+    transform: translateY(0);
+    overflow: hidden;
+
+    img {
+      margin-right: 8px;
+      transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    span {
+      transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+  }
+
+  &.collapsed button {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 10px;
+
+    img {
+      margin-right: 0;
+      width: 16px;
+    }
+
+    span {
+      opacity: 0;
+      transform: scale(0);
+      width: 0;
+      overflow: hidden;
+    }
+  }
+}
+
+.menuScrollWrapper {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 16px;
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &.collapsed {
+    padding: 0 8px;
+  }
+
+  &::-webkit-scrollbar {
+    width: 4px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, 0.1);
+    border-radius: 2px;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgba(0, 0, 0, 0.2);
+  }
+}
+
+.menuWrapper {
+  width: 100%;
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.loadingMenu {
+  padding: 20px;
+  text-align: center;
+  color: #666;
+  font-size: 14px;
+
+  .collapsed & {
+    padding: 20px 8px;
+    font-size: 12px;
+  }
+}
+
+.mainMenu {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+  li {
+    position: relative;
+    margin-bottom: 4px;
+    border-radius: 8px;
+    overflow: hidden;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+    // ── DEFAULT icon + text: black ──
+    a {
+      display: flex;
+      align-items: center;
+      padding: 12px 16px;
+      // Default text colour: near-black
+      color: rgba(0, 0, 0, 0.87);
+      text-decoration: none;
+      cursor: pointer;
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      position: relative;
+      border-left: 3px solid transparent;
+
+      // Default icon: dark grey
+      .menu-icon {
+        color: rgba(0, 0, 0, 0.7);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-right: 16px;
+        width: 24px;
+        height: 24px;
+        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+
+        img,
+        svg {
+          transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+      }
+
+      p {
+        margin: 0;
+        flex: 1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 14px;
+        font-weight: 400;
+        transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        opacity: 1;
+        transform: translateX(0);
+      }
+
+      // ── HOVER: light green tint ──
+      &:hover {
+        background-color: rgba(63, 174, 42, 0.08);
+        color: #3FAE2A;
+        transform: translateX(2px);
+
+        .menu-icon {
+          color: #3FAE2A;
+        }
+      }
+
+      &.collapsedMenuItem {
+        padding: 12px;
+        justify-content: center;
+
+        &:hover {
+          transform: scale(1.05);
+        }
+      }
+    }
+
+    // ── ACTIVE item: green icon + text + left border ──
+    // :global() required because the component sets className="active" as a
+    // literal string, not styles.active. Without :global(), CSS Modules hashes
+    // ".active" and it never matches the element's literal class.
+    &:global(.active) {
+      background-color: rgba(63, 174, 42, 0.1);
+
+      a {
+        color: #3FAE2A;
+        font-weight: 600;
+        border-left: 3px solid #3FAE2A;
+
+        .menu-icon {
+          color: #3FAE2A;
+        }
+      }
+    }
+
+    &.hasChildren {
+      .chevron {
+        transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+    }
+  }
+
+  // ── Collapsed: hide text, centre icon ──
+  &.collapsed {
+    li {
+      a {
+        padding: 12px;
+        justify-content: center;
+        border-left: 3px solid transparent;
+
+        .menu-icon {
+          margin-right: 0;
+        }
+
+        p {
+          opacity: 0;
+          transform: translateX(-10px);
+          width: 0;
+          overflow: hidden;
+        }
+      }
+
+      &:global(.active) a {
+        border-left: 3px solid #3FAE2A;
+      }
+    }
+  }
+}
+
+.chevron {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  // Inherits colour from parent <a> — goes green when active
+  color: inherit;
+  opacity: 1;
+
+  .collapsed & {
+    opacity: 0;
+    transform: scale(0);
+  }
+}
+
+// ── Sub-menu ──
+.subMenuWrapper {
+  overflow: hidden;
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+  .subMenu {
+    list-style: none;
+    padding: 8px 0 8px 48px;
+    margin: 0;
+    background-color: rgba(0, 0, 0, 0.02);
+    border-radius: 0 0 8px 8px;
+
+    li {
+      margin-bottom: 2px;
+
+      &:last-child {
+        margin-bottom: 0;
+      }
+
+      a {
+        padding: 8px 16px;
+        font-size: 13px;
+        // Default sub-menu text: dark grey
+        color: rgba(0, 0, 0, 0.7);
+        border-radius: 6px;
+        border-left: 3px solid transparent;
+
+        .menu-icon {
+          color: rgba(0, 0, 0, 0.6);
+          margin-right: 12px;
+          width: 20px;
+          height: 20px;
+        }
+
+        &:hover {
+          background-color: rgba(63, 174, 42, 0.08);
+          color: #3FAE2A;
+
+          .menu-icon {
+            color: #3FAE2A;
+          }
+        }
+      }
+
+      // Active sub-menu item: green
+      &:global(.active) {
+        a {
+          background-color: rgba(63, 174, 42, 0.1);
+          color: #3FAE2A;
+          font-weight: 600;
+          border-left: 3px solid #3FAE2A;
+
+          .menu-icon {
+            color: #3FAE2A;
+          }
+        }
+      }
+    }
+  }
+}
+
+// ── Tooltip (custom, non-MUI) ──
+.tooltipWrapper {
+  position: relative;
+
+  .tooltip {
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    background-color: rgba(0, 0, 0, 0.9);
+    color: white;
+    padding: 8px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    margin-left: 8px;
+    z-index: 1000;
+
+    &::before {
+      content: '';
+      position: absolute;
+      left: -4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 0;
+      height: 0;
+      border-style: solid;
+      border-width: 4px 4px 4px 0;
+      border-color: transparent rgba(0, 0, 0, 0.9) transparent transparent;
+    }
+
+    &.show {
+      opacity: 1;
+      visibility: visible;
+    }
+  }
+}
+
+// ── Responsive ──
+@media (max-width: 768px) {
+  .appLogo {
+    min-height: 100px;
+    padding: 15px;
+
+    &.collapsed {
+      min-height: 70px;
+      padding: 10px;
+    }
+  }
+
+  .menuScrollWrapper {
+    padding: 0 12px;
+
+    &.collapsed {
+      padding: 0 6px;
+    }
+  }
+
+  .mainMenu {
+    li {
+      a {
+        padding: 10px 14px;
+
+        &.collapsedMenuItem {
+          padding: 10px;
+        }
+      }
+    }
+  }
+}
+
+// ── Keyframes ──
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.mainMenu:not(.collapsed) {
+  li {
+    animation: fadeInScale 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+    a p {
+      animation: slideInRight 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+  }
+}
+
+// ── Collapsed pseudo-tooltip via ::after ──
+.mainMenu.collapsed {
+  li {
+    a {
+      position: relative;
+
+      &:hover {
+        .menu-icon {
+          transform: scale(1.1);
+          color: #3FAE2A;
+        }
+
+        &::after {
+          content: attr(data-title);
+          position: absolute;
+          left: 100%;
+          top: 50%;
+          transform: translateY(-50%);
+          background-color: rgba(0, 0, 0, 0.9);
+          color: white;
+          padding: 8px 12px;
+          border-radius: 4px;
+          font-size: 12px;
+          white-space: nowrap;
+          opacity: 1;
+          visibility: visible;
+          margin-left: 8px;
+          z-index: 1000;
+          animation: fadeInScale 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        &::before {
+          content: '';
+          position: absolute;
+          left: calc(100% + 4px);
+          top: 50%;
+          transform: translateY(-50%);
+          width: 0;
+          height: 0;
+          border-style: solid;
+          border-width: 4px 4px 4px 0;
+          border-color: transparent rgba(0, 0, 0, 0.9) transparent transparent;
+          z-index: 1000;
+        }
+      }
+    }
+  }
+}
+
+// ── Drawer transition ──
+.drawer {
+  transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.drawerContainer {
+  transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+// ── MUI Tooltip overrides ──
+.tooltip {
+  background-color: rgba(0, 0, 0, 0.9) !important;
+  font-size: 0.75rem !important;
+  font-weight: 500 !important;
+  margin-left: 8px !important;
+}
+
+.tooltipArrow {
+  color: rgba(0, 0, 0, 0.9) !important;
+}
+
+// ── Misc helpers ──
+.menuLink {
+  cursor: pointer;
+  text-decoration: none;
+  color: inherit;
+}
+
+.menuIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 16px;
+  width: 24px;
+  min-width: 24px;
+
+  &Svg {
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    font-size: 20px;
+  }
+}
+
+.menuText {
+  flex: 1;
+  font-weight: 400;
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &.collapsed {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+
+.addAssetButton {
+  margin-top: 15px;
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+  .addIcon {
+    margin-right: 8px;
+  }
+}
+
+.collapsedAddAssetButton {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  padding: 0;
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: auto;
+
+  span {
+    display: none;
+  }
+}
+
+.subMenuLink {
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: rgba(0, 0, 0, 0.7);
+  border-radius: 6px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &:hover {
+    background-color: rgba(63, 174, 42, 0.08);
+    color: rgba(0, 0, 0, 0.87);
+  }
+}
+
+.subMenuIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 12px;
+  width: 20px;
+  height: 20px;
+
+  &Svg {
+    font-size: 16px;
+  }
+}
+
+.collapseButtonWrapper {
+  padding: 16px;
+  margin-top: auto;
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
+  display: flex;
+  justify-content: center;
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.collapseButton {
+  background-color: rgba(0, 0, 0, 0.04);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &:hover {
+    background-color: rgba(63, 174, 42, 0.1);
+    color: #3FAE2A;
+    transform: scale(1.05);
+  }
+
+  &:active {
+    transform: scale(0.95);
+  }
+}
+
+.versionInfo {
+  padding: 16px;
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
+  opacity: 1;
+  transform: translateY(0);
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+
+  .collapsed & {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.versionText {
+  display: block;
+  text-align: center;
+  font-weight: 500;
+}

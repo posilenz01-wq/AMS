@@ -1,0 +1,161 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: observability
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: 5m
+      # SMTP configuration for email alerts
+      smtp_smarthost: 'smtp.gmail.com:587'
+      smtp_from: 'alerts@yourdomain.com'
+      smtp_auth_username: 'alerts@yourdomain.com'
+      smtp_auth_password: 'your-app-password'
+      smtp_require_tls: true
+
+    # Templates for notifications
+    templates:
+      - '/etc/alertmanager/templates/*.tmpl'
+
+    # Route tree for alerts
+    route:
+      group_by: ['alertname', 'cluster', 'service']
+      group_wait: 10s
+      group_interval: 10s
+      repeat_interval: 12h
+      receiver: 'default-receiver'
+      routes:
+        # Critical alerts - immediate notification
+        - match:
+            severity: critical
+          receiver: 'critical-alerts'
+          group_wait: 0s
+          repeat_interval: 5m
+        
+        # Warning alerts - grouped notification
+        - match:
+            severity: warning
+          receiver: 'warning-alerts'
+          group_wait: 30s
+          repeat_interval: 1h
+        
+        # Database alerts
+        - match:
+            component: database
+          receiver: 'database-team'
+        
+        # Application alerts
+        - match:
+            component: application
+          receiver: 'dev-team'
+        
+        # Infrastructure alerts
+        - match:
+            component: infrastructure
+          receiver: 'ops-team'
+
+    # Inhibition rules - suppress certain alerts when others are firing
+    inhibit_rules:
+      # Inhibit warning if critical is firing
+      - source_match:
+          severity: 'critical'
+        target_match:
+          severity: 'warning'
+        equal: ['alertname', 'cluster', 'service']
+      
+      # Inhibit pod alerts if node is down
+      - source_match:
+          alertname: 'NodeDown'
+        target_match_re:
+          alertname: 'Pod.*'
+        equal: ['instance']
+
+    # Receivers - notification destinations
+    receivers:
+      - name: 'default-receiver'
+        email_configs:
+          - to: 'ops-team@yourdomain.com'
+            headers:
+              Subject: '[Asset Management] {{ .GroupLabels.alertname }}'
+            html: '{{ template "email.default.html" . }}'
+        # Uncomment and configure for Slack
+        # slack_configs:
+        #   - api_url: 'https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK'
+        #     channel: '#alerts'
+        #     title: '{{ .GroupLabels.alertname }}'
+        #     text: '{{ range .Alerts }}{{ .Annotations.description }}{{ end }}'
+
+      - name: 'critical-alerts'
+        email_configs:
+          - to: 'oncall@yourdomain.com,ops-team@yourdomain.com'
+            headers:
+              Subject: '🚨 CRITICAL: [Asset Management] {{ .GroupLabels.alertname }}'
+            html: '{{ template "email.default.html" . }}'
+        # PagerDuty integration (uncomment and configure)
+        # pagerduty_configs:
+        #   - service_key: 'YOUR_PAGERDUTY_SERVICE_KEY'
+
+      - name: 'warning-alerts'
+        email_configs:
+          - to: 'ops-team@yourdomain.com'
+            headers:
+              Subject: '⚠️ WARNING: [Asset Management] {{ .GroupLabels.alertname }}'
+            html: '{{ template "email.default.html" . }}'
+
+      - name: 'database-team'
+        email_configs:
+          - to: 'database-team@yourdomain.com'
+            headers:
+              Subject: '[Database Alert] {{ .GroupLabels.alertname }}'
+            html: '{{ template "email.default.html" . }}'
+
+      - name: 'dev-team'
+        email_configs:
+          - to: 'dev-team@yourdomain.com'
+            headers:
+              Subject: '[Application Alert] {{ .GroupLabels.alertname }}'
+            html: '{{ template "email.default.html" . }}'
+
+      - name: 'ops-team'
+        email_configs:
+          - to: 'ops-team@yourdomain.com'
+            headers:
+              Subject: '[Infrastructure Alert] {{ .GroupLabels.alertname }}'
+            html: '{{ template "email.default.html" . }}'
+
+  email-template.tmpl: |
+    {{ define "email.default.html" }}
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <style>
+        body { font-family: Arial, sans-serif; }
+        .alert { padding: 10px; margin: 10px 0; border-left: 4px solid; }
+        .critical { border-color: #d32f2f; background-color: #ffebee; }
+        .warning { border-color: #f57c00; background-color: #fff3e0; }
+        .info { border-color: #1976d2; background-color: #e3f2fd; }
+        .resolved { border-color: #388e3c; background-color: #e8f5e9; }
+      </style>
+    </head>
+    <body>
+      <h2>Asset Management System Alert</h2>
+      <p><strong>Cluster:</strong> {{ .GroupLabels.cluster }}</p>
+      <p><strong>Environment:</strong> {{ .GroupLabels.environment }}</p>
+      
+      {{ range .Alerts }}
+      <div class="alert {{ .Labels.severity }}">
+        <h3>{{ .Labels.alertname }}</h3>
+        <p><strong>Status:</strong> {{ .Status }}</p>
+        <p><strong>Severity:</strong> {{ .Labels.severity }}</p>
+        <p><strong>Summary:</strong> {{ .Annotations.summary }}</p>
+        <p><strong>Description:</strong> {{ .Annotations.description }}</p>
+        <p><strong>Started:</strong> {{ .StartsAt }}</p>
+        {{ if .EndsAt }}<p><strong>Ended:</strong> {{ .EndsAt }}</p>{{ end }}
+      </div>
+      {{ end }}
+      
+      <p><small>This is an automated alert from the Asset Management System monitoring infrastructure.</small></p>
+    </body>
+    </html>
+    {{ end }}

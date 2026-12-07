@@ -1,0 +1,13 @@
+# -----------------------------------------------------------------------------
+# MQTT TCP routing for UAT
+#
+# External :1883 -> uat/mosquitto-service:1883
+# -----------------------------------------------------------------------------
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tcp-services
+  namespace: ingress-nginx
+data:
+  "1883": "uat/mosquitto-service:1883"

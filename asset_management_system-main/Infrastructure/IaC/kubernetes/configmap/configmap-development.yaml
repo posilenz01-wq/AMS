@@ -1,0 +1,94 @@
+# We have to create 3 different file / as per environment
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: development
+  labels:
+    app: asset-mgmt-frontend
+    component: frontend
+    app.kubernetes.io/name: development-system
+    app.kubernetes.io/component: frontend
+data:
+  # Application Environment
+  NODE_ENV: "development"
+  ENVIRONMENT: "development"
+  
+  # API Configuration
+  API_BASE_URL: "http://20.253.46.7:8000/api"
+  BACKEND_URL: "http://20.253.46.7:8000"
+  
+  # Frontend Configuration
+  APP_NAME: "Asset Management System"
+  APP_VERSION: "1.0.0"
+  
+  # Feature Flags
+  ENABLE_DEBUG: "false"
+  ENABLE_ANALYTICS: "true"
+  
+  # UI Configuration
+  DEFAULT_THEME: "light"
+  DEFAULT_LANGUAGE: "en"
+  
+  # Cache Configuration
+  CACHE_ENABLED: "true"
+  CACHE_TTL: "300"
+  
+  # Logging Configuration
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config-development
+  namespace: development
+  labels:
+    app: asset-mgmt-frontend
+    component: frontend
+    environment: development
+    app.kubernetes.io/name: development-system
+    app.kubernetes.io/component: frontend
+data:
+  # Development Environment Overrides
+  NODE_ENV: "development"
+  ENVIRONMENT: "development"
+  
+  # Development API Configuration
+  API_BASE_URL: "http://20.253.46.7:8000/api"
+  BACKEND_URL: "http://20.253.46.7:8000"
+  
+  # Development Feature Flags
+  ENABLE_DEBUG: "true"
+  ENABLE_ANALYTICS: "false"
+  
+  # Development Logging
+  LOG_LEVEL: "debug"
+  LOG_FORMAT: "pretty"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config-staging
+  namespace: development
+  labels:
+    app: asset-mgmt-frontend
+    component: frontend
+    environment: development
+    app.kubernetes.io/name: development-system
+    app.kubernetes.io/component: frontend
+data:
+  # Development Environment Configuration
+  NODE_ENV: "development"
+  ENVIRONMENT: "development"
+  
+  API_BASE_URL: "http://20.253.46.7:8000/api"
+  BACKEND_URL: "http://20.253.46.7:8000"
+  
+  ENABLE_DEBUG: "false"
+  ENABLE_ANALYTICS: "true"
+  
+  LOG_LEVEL: "warn"
+  LOG_FORMAT: "json"

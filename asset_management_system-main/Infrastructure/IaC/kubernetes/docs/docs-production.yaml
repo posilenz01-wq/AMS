@@ -1,0 +1,118 @@
+# =============================================================================
+# AMS User Guide — Production Environment
+# Namespace  : production
+#
+# Serves the MkDocs Material static site built from ams_user_guides/.
+# Exposed via nginx ingress at:
+#   https://gwcassetvision.com/docs/
+#
+# Image placeholder {{DOCS_IMAGE}} is replaced by deploy-unified.sh
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Deployment
+# -----------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs-deployment
+  namespace: production
+  labels:
+    app: ams-docs
+    component: docs
+    version: v1
+    app.kubernetes.io/name: production-system
+    app.kubernetes.io/component: docs
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: ams-docs
+  template:
+    metadata:
+      labels:
+        app: ams-docs
+        component: docs
+        version: v1
+    spec:
+      containers:
+      - name: docs
+        image: {{DOCS_IMAGE}}
+        ports:
+        - containerPort: 8080
+          name: http
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "128Mi"
+            cpu: "100m"
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        env:
+        - name: DEPLOYMENT_TIMESTAMP
+          value: "{{DEPLOYMENT_TIMESTAMP}}"
+        - name: BUILD_VERSION
+          value: "{{BUILD_VERSION}}"
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 101        # nginx user in alpine
+          runAsGroup: 101
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: nginx-cache
+          mountPath: /var/cache/nginx
+        - name: nginx-run
+          mountPath: /run
+      volumes:
+      - name: nginx-cache
+        emptyDir: {}
+      - name: nginx-run
+        emptyDir: {}
+
+---
+# -----------------------------------------------------------------------------
+# Service — ClusterIP, exposed via nginx ingress at /docs
+# -----------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: docs-service
+  namespace: production
+  labels:
+    app: ams-docs
+    component: docs
+    app.kubernetes.io/name: production-system
+    app.kubernetes.io/component: docs
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+  selector:
+    app: ams-docs

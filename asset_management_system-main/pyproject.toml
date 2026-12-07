@@ -1,0 +1,12 @@
+[tool.pytest.ini_options]
+# Run pytest from either the workspace root or backend/ and it works.
+testpaths    = ["backend"]
+pythonpath   = ["backend"]
+DJANGO_SETTINGS_MODULE = "settings.development"
+python_files = ["tests.py", "test_*.py", "*_tests.py"]
+addopts      = "--strict-markers --no-migrations --reuse-db"
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: marks tests as integration tests",
+    "unit: marks tests as unit tests",
+]

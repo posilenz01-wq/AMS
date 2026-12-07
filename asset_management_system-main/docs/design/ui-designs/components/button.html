@@ -1,0 +1,132 @@
+<!-- Button Component -->
+<button class="px-4 py-2 rounded-md font-medium focus:outline-none focus:ring-2 focus:ring-offset-2 transition-colors" data-component="button" data-variant="primary" data-size="md">
+  Button Text
+</button>
+
+<!-- Button Variants -->
+<div class="hidden">
+  <!-- Primary Button -->
+  <button class="px-4 py-2 rounded-md font-medium bg-blue-500 text-white hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors" data-variant="primary">
+    Primary
+  </button>
+  
+  <!-- Secondary Button -->
+  <button class="px-4 py-2 rounded-md font-medium bg-gray-200 text-gray-800 hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 transition-colors" data-variant="secondary">
+    Secondary
+  </button>
+  
+  <!-- Success Button -->
+  <button class="px-4 py-2 rounded-md font-medium bg-green-500 text-white hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-colors" data-variant="success">
+    Success
+  </button>
+  
+  <!-- Danger Button -->
+  <button class="px-4 py-2 rounded-md font-medium bg-red-500 text-white hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors" data-variant="danger">
+    Danger
+  </button>
+  
+  <!-- Warning Button -->
+  <button class="px-4 py-2 rounded-md font-medium bg-yellow-500 text-white hover:bg-yellow-600 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:ring-offset-2 transition-colors" data-variant="warning">
+    Warning
+  </button>
+  
+  <!-- Info Button -->
+  <button class="px-4 py-2 rounded-md font-medium bg-indigo-500 text-white hover:bg-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-colors" data-variant="info">
+    Info
+  </button>
+  
+  <!-- Outline Primary Button -->
+  <button class="px-4 py-2 rounded-md font-medium border border-blue-500 text-blue-500 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors" data-variant="outline-primary">
+    Outline Primary
+  </button>
+  
+  <!-- Outline Secondary Button -->
+  <button class="px-4 py-2 rounded-md font-medium border border-gray-300 text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 transition-colors" data-variant="outline-secondary">
+    Outline Secondary
+  </button>
+  
+  <!-- Text Button -->
+  <button class="px-4 py-2 rounded-md font-medium text-blue-500 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors" data-variant="text">
+    Text Button
+  </button>
+  
+  <!-- Disabled Button -->
+  <button class="px-4 py-2 rounded-md font-medium bg-gray-300 text-gray-500 cursor-not-allowed" data-variant="primary" disabled>
+    Disabled
+  </button>
+</div>
+
+<!-- Button Sizes -->
+<div class="hidden">
+  <!-- Small Button -->
+  <button class="px-3 py-1 text-sm rounded-md font-medium" data-size="sm">
+    Small
+  </button>
+  
+  <!-- Medium Button (Default) -->
+  <button class="px-4 py-2 rounded-md font-medium" data-size="md">
+    Medium
+  </button>
+  
+  <!-- Large Button -->
+  <button class="px-5 py-2.5 text-lg rounded-md font-medium" data-size="lg">
+    Large
+  </button>
+</div>
+
+<!-- Icon Button -->
+<button class="inline-flex items-center px-4 py-2 rounded-md font-medium" data-component="button" data-has-icon="true">
+  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+  </svg>
+  <span>Add Asset</span>
+</button>
+
+<script>
+  // This would be converted to React component logic
+  function updateButton(button, variant, size) {
+    const variantClasses = {
+      'primary': 'bg-blue-500 text-white hover:bg-blue-600 focus:ring-blue-500',
+      'secondary': 'bg-gray-200 text-gray-800 hover:bg-gray-300 focus:ring-gray-500',
+      'success': 'bg-green-500 text-white hover:bg-green-600 focus:ring-green-500',
+      'danger': 'bg-red-500 text-white hover:bg-red-600 focus:ring-red-500',
+      'warning': 'bg-yellow-500 text-white hover:bg-yellow-600 focus:ring-yellow-500',
+      'info': 'bg-indigo-500 text-white hover:bg-indigo-600 focus:ring-indigo-500',
+      'outline-primary': 'border border-blue-500 text-blue-500 hover:bg-blue-50 focus:ring-blue-500',
+      'outline-secondary': 'border border-gray-300 text-gray-700 hover:bg-gray-50 focus:ring-gray-500',
+      'text': 'text-blue-500 hover:bg-blue-50 focus:ring-blue-500'
+    };
+    
+    const sizeClasses = {
+      'sm': 'px-3 py-1 text-sm',
+      'md': 'px-4 py-2',
+      'lg': 'px-5 py-2.5 text-lg'
+    };
+    
+    // Remove all variant classes
+    Object.values(variantClasses).forEach(cls => {
+      const classes = cls.split(' ');
+      classes.forEach(c => button.classList.remove(c));
+    });
+    
+    // Remove all size classes
+    Object.values(sizeClasses).forEach(cls => {
+      const classes = cls.split(' ');
+      classes.forEach(c => button.classList.remove(c));
+    });
+    
+    // Add new variant classes
+    if (variant && variantClasses[variant]) {
+      const newClasses = variantClasses[variant].split(' ');
+      newClasses.forEach(c => button.classList.add(c));
+      button.setAttribute('data-variant', variant);
+    }
+    
+    // Add new size classes
+    if (size && sizeClasses[size]) {
+      const newClasses = sizeClasses[size].split(' ');
+      newClasses.forEach(c => button.classList.add(c));
+      button.setAttribute('data-size', size);
+    }
+  }
+</script>

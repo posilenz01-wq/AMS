@@ -1,0 +1,105 @@
+site_name: AMS User Guide
+site_description: Enterprise User Guide for the Asset Management System
+site_author: AMS Team
+
+docs_dir: docs
+
+site_dir: site
+
+# Configuration
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.expand
+    - navigation.indexes
+    - navigation.top
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+    - toc.integrate
+  icon:
+    logo: material/clipboard-check-outline
+
+# Extensions
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - meta
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+# Navigation
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Login & Navigation: 01-getting-started.md
+      - Grid & Table Customization: 19-grid-customization.md
+  - Configuration:
+      - Master Data Setup: 02-master-data-configuration.md
+  - Core Operations:
+      - Asset Management: 03-asset-management.md
+      - Asset Tag Printing: 18-asset-tag-printing.md
+      - Asset Transfer: 04-asset-transfer.md
+      - Asset Disposal: 05-asset-disposal.md
+      - Audit Management: 06-audit-management.md
+      - Permits: 17-permits.md
+  - Planning & Maintenance:
+      - Schedule & Activities: 07-schedule-activity-management.md
+      - Depreciation: 08-depreciation-management.md
+  - Infrastructure & Tracking:
+      - RFID Management: 09-rfid-management.md
+      - Floor Plans: 10-floor-plan-management.md
+  - Automation & Reporting:
+      - Workflow Management: 11-workflow-management.md
+      - Reports: 12-reports.md
+      - Bulk Upload: 13-bulk-upload.md
+  - Administration:
+      - Custom Forms & Fields: 19-custom-forms.md
+      - User & Role Management: 14-user-role-management.md
+      - Notifications: 15-notifications.md
+      - Admin Portal: 16-admin-portal.md
+  - Reference:
+      - "Appendix A: Dependencies": appendix-a-master-data-dependencies.md
+      - "Appendix B: Validations": appendix-b-field-validation-reference.md
+      - "Appendix C: Module Mapping": appendix-c-module-master-mapping.md
+      - "Appendix D: Glossary": appendix-d-glossary.md
+
+# Plugins
+plugins:
+  - search
+
+# Extra
+extra:
+  generator: false

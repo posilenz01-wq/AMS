@@ -1,0 +1,275 @@
+# PostgreSQL Backup CronJob - Runs every 3 days
+# Backs up PostgreSQL database to Azure Blob Storage
+#```bash
+# Create a manual backup
+# kubectl exec -n production deployment/postgres -- pg_dump -d asset_management -U $POSTGRES_USER postgres > backup.sql
+# Restore data to new db
+# kubectl exec -i -n production deployment/postgres -- psql -d asset_management -U $POSTGRES_USER postgres < backup.sql
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-backup-script
+  namespace: production
+data:
+  backup.sh: |
+    #!/bin/bash
+    set -e
+    
+    echo "Installing Azure CLI..."
+    apk add --no-cache python3 py3-pip py3-virtualenv curl gcc musl-dev libffi-dev openssl-dev python3-dev
+    
+    # Create virtual environment for Azure CLI
+    python3 -m venv /tmp/azure-cli-env
+    /tmp/azure-cli-env/bin/pip install --upgrade pip
+    /tmp/azure-cli-env/bin/pip install azure-cli
+    
+    # Add Azure CLI to PATH
+    export PATH="/tmp/azure-cli-env/bin:$PATH"
+    
+    # Environment variables
+    BACKUP_DATE=$(date +%Y%m%d_%H%M%S)
+    BACKUP_FILE="postgres_backup_${BACKUP_DATE}.sql"
+    COMPRESSED_FILE="${BACKUP_FILE}.gz"
+    
+    echo "Starting PostgreSQL backup at $(date)"
+    echo "Backup file: $COMPRESSED_FILE"
+    
+    # Test database connection
+    echo "Testing database connection..."
+    pg_isready -h $POSTGRES_HOST -U $POSTGRES_USER -d $POSTGRES_DB
+    if [ $? -ne 0 ]; then
+        echo "Error: Cannot connect to PostgreSQL database"
+        exit 1
+    fi
+    
+    # Create backup using pg_dump (now available in postgres:15-alpine)
+    echo "Creating database dump..."
+    pg_dump -h $POSTGRES_HOST \
+            -U $POSTGRES_USER \
+            -d $POSTGRES_DB \
+            --verbose \
+            --no-password \
+            --format=custom \
+            --compress=9 \
+            --file="/tmp/$BACKUP_FILE.dump"
+    
+    # Verify backup file was created and has content
+    if [ ! -s "/tmp/$BACKUP_FILE.dump" ]; then
+        echo "Error: Backup file is empty or was not created"
+        exit 1
+    fi
+    
+    echo "Backup file size: $(du -h /tmp/$BACKUP_FILE.dump | cut -f1)"
+    
+    # Additional compression with gzip for storage efficiency
+    echo "Compressing backup with gzip..."
+    gzip -9 "/tmp/$BACKUP_FILE.dump"
+    mv "/tmp/$BACKUP_FILE.dump.gz" "/tmp/$COMPRESSED_FILE"
+    
+    echo "Final compressed file size: $(du -h /tmp/$COMPRESSED_FILE | cut -f1)"
+    
+    # Upload to Azure Blob Storage using az CLI
+    echo "Uploading backup to Azure Blob Storage..."
+    az storage blob upload \
+      --account-name $AZURE_STORAGE_ACCOUNT \
+      --account-key $AZURE_STORAGE_KEY \
+      --container-name backups \
+      --name "postgres/${COMPRESSED_FILE}" \
+      --file "/tmp/${COMPRESSED_FILE}" \
+      --overwrite \
+      --no-progress
+    
+    if [ $? -eq 0 ]; then
+        echo "Upload successful!"
+    else
+        echo "Error: Upload failed"
+        exit 1
+    fi
+    
+    # Verify upload
+    echo "Verifying upload..."
+    UPLOADED_SIZE=$(az storage blob show \
+      --account-name $AZURE_STORAGE_ACCOUNT \
+      --account-key $AZURE_STORAGE_KEY \
+      --container-name backups \
+      --name "postgres/${COMPRESSED_FILE}" \
+      --query "properties.contentLength" \
+      --output tsv)
+    
+    echo "Uploaded file size: $UPLOADED_SIZE bytes"
+    
+    # Clean up local files
+    rm -f /tmp/${COMPRESSED_FILE}
+    
+    # Clean up old backups (keep last 10 backups)
+    echo "Cleaning up old backups..."
+    OLD_BACKUPS=$(az storage blob list \
+      --account-name $AZURE_STORAGE_ACCOUNT \
+      --account-key $AZURE_STORAGE_KEY \
+      --container-name backups \
+      --prefix "postgres/" \
+      --query "sort_by([].{name:name, lastModified:properties.lastModified}, &lastModified)[:-10].name" \
+      --output tsv)
+    
+    if [ ! -z "$OLD_BACKUPS" ]; then
+        echo "$OLD_BACKUPS" | while read blob_name; do
+            if [ ! -z "$blob_name" ]; then
+                echo "Deleting old backup: $blob_name"
+                az storage blob delete \
+                  --account-name $AZURE_STORAGE_ACCOUNT \
+                  --account-key $AZURE_STORAGE_KEY \
+                  --container-name backups \
+                  --name "$blob_name"
+            fi
+        done
+    else
+        echo "No old backups to clean up"
+    fi
+    
+    echo "Backup completed successfully at $(date)"
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: azure-storage-secret
+  namespace: production
+type: Opaque
+stringData:
+
+  storage-account: "stassetmgmtdevmnscb3"
+  storage-key: "<AZURE_STORAGE_ACCOUNT_KEY>"
+
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  namespace: production
+  labels:
+    app: postgres-backup
+spec:
+  # Run every 3 days at 2 AM UTC
+  schedule: "0 2 */3 * *"
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: postgres-backup
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: postgres-backup
+            image: postgres:16-alpine
+            command: ["/bin/sh"]
+            args: ["/scripts/backup.sh"]
+            env:
+            - name: POSTGRES_HOST
+              value: "postgres-service"
+            - name: POSTGRES_DB
+              value: "asset_management"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: database-secret
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: database-secret
+                  key: password
+            - name: AZURE_STORAGE_ACCOUNT
+              valueFrom:
+                secretKeyRef:
+                  name: azure-storage-secret
+                  key: storage-account
+            - name: AZURE_STORAGE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: azure-storage-secret
+                  key: storage-key
+            volumeMounts:
+            - name: backup-script
+              mountPath: /scripts
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "128Mi"
+              limits:
+                cpu: "500m"
+                memory: "512Mi"
+          volumes:
+          - name: backup-script
+            configMap:
+              name: postgres-backup-script
+              defaultMode: 0755
+
+---
+# Optional: Manual backup job for immediate backup
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-manual-backup
+  namespace: production
+  labels:
+    app: postgres-backup
+    type: manual
+spec:
+  template:
+    metadata:
+      labels:
+        app: postgres-backup
+        type: manual
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: postgres-backup
+        image: postgres:16-alpine
+        command: ["/bin/sh"]
+        args: ["/scripts/backup.sh"]
+        env:
+        - name: POSTGRES_HOST
+          value: "postgres-service"
+        - name: POSTGRES_DB
+          value: "asset_management"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: AZURE_STORAGE_ACCOUNT
+          valueFrom:
+            secretKeyRef:
+              name: azure-storage-secret
+              key: storage-account
+        - name: AZURE_STORAGE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: azure-storage-secret
+              key: storage-key
+        volumeMounts:
+        - name: backup-script
+          mountPath: /scripts
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+      volumes:
+      - name: backup-script
+        configMap:
+          name: postgres-backup-script
+          defaultMode: 0755

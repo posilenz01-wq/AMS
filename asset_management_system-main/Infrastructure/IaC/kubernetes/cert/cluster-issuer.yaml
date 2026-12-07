@@ -1,0 +1,27 @@
+# cluster-issuer.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+# Pre-conditions (handled automatically by deploy-unified.sh):
+#   1. cert-manager is installed in the cluster.
+#   2. An NGINX ingress controller is running to serve HTTP-01 ACME challenges.
+#
+# This file is applied by deploy-unified.sh via envsubst so that
+# LETSENCRYPT_EMAIL is substituted at deploy time from the GitLab CI variable
+# (Settings → CI/CD → Variables → LETSENCRYPT_EMAIL, scoped per environment).
+#
+# Do NOT hardcode an email here — use the env var.
+# ─────────────────────────────────────────────────────────────────────────────
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    # Injected at deploy time from LETSENCRYPT_EMAIL GitLab CI variable
+    email: ${LETSENCRYPT_EMAIL}
+    privateKeySecretRef:
+      name: letsencrypt-prod-key
+    solvers:
+    - http01:
+        ingress:
+          class: nginx

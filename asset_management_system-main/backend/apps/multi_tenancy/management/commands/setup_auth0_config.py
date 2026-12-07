@@ -1,0 +1,1 @@
+# This command sets up the Auth0 configuration for the project.

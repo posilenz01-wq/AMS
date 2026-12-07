@@ -1,0 +1,294 @@
+site_name: Asset Management System Documentation
+site_description: Comprehensive documentation for the Asset Management System
+site_author: Your Organization
+
+# Repository
+repo_name: asset-management-system
+repo_url: https://github.com/yourusername/asset-management-system
+
+# Copyright
+copyright: Copyright &copy; 2025 Your Organization
+
+# Configuration
+theme:
+  name: material
+  palette:
+    primary: indigo
+    accent: indigo
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.indexes
+    - search.highlight
+    - search.share
+    - content.code.copy
+  icon:
+    repo: fontawesome/brands/github
+
+# Extensions
+markdown_extensions:
+  - admonition
+  - codehilite
+  - footnotes
+  - meta
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+          - name: mermaid
+            class: mermaid
+            format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+# Navigation structure
+nav:
+  - Home: index.md
+  - Vision:
+    - Overview: vision/index.md
+  - Requirements:
+    - Overview: requirements/index.md
+    - Functional Requirements: requirements/functional.md
+    - Epics Summary: requirements/epics_extraction_summary.md
+    - Audit Management Summary: requirements/audit_extraction_summary.md
+    - Schedule Summary: requirements/schedule_extraction_summary.md
+    - Schedule Features Summary: requirements/schedule_features_summary.md
+    - Asset Transfer Summary: requirements/asset_transfer_extraction_summary.md
+    - Asset Transfer Features Summary: requirements/asset_transfer_features_summary.md
+    - Asset Disposal Features Summary: requirements/asset_disposal_features_summary.md
+    - RFID Integration Summary: requirements/rfid_extraction_summary.md
+    - Epics:
+      - Overview: requirements/epics/index.md
+      - Audit Management: requirements/epics/audit-management.md
+      - Workflow Management: requirements/epics/workflow-management.md
+      - User Management: requirements/epics/user-management.md
+      - Schedule Management: requirements/epics/schedule-management.md
+      - Asset Transfer: requirements/epics/asset-transfer.md
+      - Asset Disposal: requirements/epics/asset-disposal.md
+      - Depreciation Module: requirements/epics/depreciation-module.md
+      - RFID Integration: requirements/epics/rfid-integration.md
+      - Fixed RFID Reader Enhancement: requirements/epics/rfid-fixed-reader-enhancement.md
+      - Asset Transfer RFID Enhancement: requirements/epics/rfid-asset-transfer-enhancement.md
+      - Schedule and Activity RFID Integration: requirements/epics/rfid-schedule-activity-integration.md
+      - Warehouse RFID Monitoring: requirements/epics/rfid-warehouse-monitoring.md
+      - RFID Reporting and Analytics: requirements/epics/rfid-reporting-analytics.md
+      - Handheld RFID Reader Enhancement: requirements/epics/rfid-handheld-reader.md
+    - Epics List: requirements/epics.md
+    - Features Summary: requirements/features_extraction_summary.md
+    - RFID:
+      - Overview: requirements/rfid/rfid_flow_documentation.md
+      - Gap Analysis: requirements/rfid/gap_analysis.md
+      - Implementation Plan: requirements/rfid/implementation_plan.md
+      - Architecture Diagram: requirements/rfid/rfid-architecture-diagram.md
+    - Features:
+      - Overview: requirements/features/index.md
+      - Workflow Management: requirements/features/workflow-management.md
+      - Depreciation Module:
+        - Overview: requirements/features/depreciation-module/index.md
+        - Asset Parameters Management: requirements/features/depreciation-module/asset-parameters-management.md
+        - Depreciation Calculation Engine: requirements/features/depreciation-module/depreciation-calculation-engine.md
+        - Net Book Value Calculation: requirements/features/depreciation-module/net-book-value-calculation.md
+        - Disposal Integration: requirements/features/depreciation-module/disposal-integration.md
+        - Reporting and Analytics: requirements/features/depreciation-module/reporting-analytics.md
+      - RFID Integration: requirements/features/rfid-integration.md
+      - Fixed RFID Reader Enhancement:
+        - Overview: requirements/features/rfid-fixed-reader-enhancement/index.md
+        - Edge Device Management: requirements/features/rfid-fixed-reader-enhancement/edge-device-management.md
+        - Vehicle Master Management: requirements/features/rfid-fixed-reader-enhancement/vehicle-master-management.md
+        - Reader Authentication and Security: requirements/features/rfid-fixed-reader-enhancement/reader-authentication-security.md
+      - Asset Transfer RFID Enhancement:
+        - Overview: requirements/features/rfid-asset-transfer-enhancement/index.md
+        - Movement Tracking Configuration: requirements/features/rfid-asset-transfer-enhancement/movement-tracking-configuration.md
+        - Automated Status Updates: requirements/features/rfid-asset-transfer-enhancement/automated-status-updates.md
+        - Transfer History Tracking: requirements/features/rfid-asset-transfer-enhancement/transfer-history-tracking.md
+      - Schedule and Activity RFID Integration:
+        - Overview: requirements/features/rfid-schedule-activity-integration/index.md
+        - Schedule Enhancement: requirements/features/rfid-schedule-activity-integration/schedule-enhancement.md
+        - Activity Lifecycle Management: requirements/features/rfid-schedule-activity-integration/activity-lifecycle-management.md
+        - One-Off Activity Enhancement: requirements/features/rfid-schedule-activity-integration/one-off-activity-enhancement.md
+      - Warehouse RFID Monitoring:
+        - Overview: requirements/features/rfid-warehouse-monitoring/index.md
+        - Parent-Child Asset Management: requirements/features/rfid-warehouse-monitoring/parent-child-asset-management.md
+        - Location Monitoring: requirements/features/rfid-warehouse-monitoring/location-monitoring.md
+        - Scanning Configuration: requirements/features/rfid-warehouse-monitoring/scanning-configuration.md
+      - RFID Reporting and Analytics:
+        - Overview: requirements/features/rfid-reporting-analytics/index.md
+        - Reader-based Reporting: requirements/features/rfid-reporting-analytics/reader-based-reporting.md
+        - Movement Analysis: requirements/features/rfid-reporting-analytics/movement-analysis.md
+        - Location Verification Reporting: requirements/features/rfid-reporting-analytics/location-verification-reporting.md
+      - Handheld RFID Reader Enhancement:
+        - Overview: requirements/features/rfid-handheld-reader/index.md
+        - Device Management: requirements/features/rfid-handheld-reader/device-management.md
+        - Mobile Integration: requirements/features/rfid-handheld-reader/mobile-integration.md
+        - Operational Integration: requirements/features/rfid-handheld-reader/operational-integration.md
+      - Asset Transfer:
+        - Overview: requirements/features/asset-transfer/index.md
+        - Access Management: requirements/features/asset-transfer/access-management.md
+        - Single Asset Transfer: requirements/features/asset-transfer/single-asset-transfer.md
+        - Multi-Asset Transfer: requirements/features/asset-transfer/multi-asset-transfer.md
+        - Workflow Integration: requirements/features/asset-transfer/workflow-integration.md
+        - Asset Disposal:
+          - Overview: requirements/features/asset-disposal/index.md
+          - Access Management: requirements/features/asset-disposal/access-management.md
+          - Single Asset Disposal: requirements/features/asset-disposal/single-asset-disposal.md
+          - Multi-Asset Disposal: requirements/features/asset-disposal/multi-asset-disposal.md
+          - Disposed Assets Management: requirements/features/asset-disposal/disposed-assets-management.md
+          - Workflow Integration: requirements/features/asset-disposal/workflow-integration.md
+        - Audit Management:
+          - Overview: requirements/features/audit-management/index.md
+          - Audit Request Management: requirements/features/audit-management/audit-request-management.md
+          - Audit Task Execution: requirements/features/audit-management/audit-task-execution.md
+          - Audit Lifecycle Management: requirements/features/audit-management/audit-lifecycle-management.md
+          - Audit Notifications: requirements/features/audit-management/audit-notifications.md
+      - Schedule Management:
+        - Overview: requirements/features/schedule-management/index.md
+        - Master Data Management: requirements/features/schedule-management/master-data.md
+        - Template Management: requirements/features/schedule-management/templates.md
+        - Schedule Definition: requirements/features/schedule-management/definition.md
+        - Activity Management: requirements/features/schedule-management/activities.md
+    - Detailed Features:
+      - Overview: requirements/detailed_features/index.md
+    - User Stories:
+      - Overview: requirements/user_stories/index.md
+      - Asset Lifecycle Management: requirements/user_stories/asset-lifecycle-management.md
+      - Asset Attribute Management: requirements/user_stories/asset-attribute-management.md
+      - Master Data Management: requirements/user_stories/master-data-management.md
+      - Workflow Management: requirements/user_stories/workflow-management.md
+      - Asset Transfer:
+        - Overview: requirements/user_stories/asset-transfer/index.md
+        - Access Management: requirements/user_stories/asset-transfer/access-management.md
+        - Single Asset Transfer: requirements/user_stories/asset-transfer/single-asset-transfer.md
+        - Multi-Asset Transfer: requirements/user_stories/asset-transfer/multi-asset-transfer.md
+        - Workflow Integration: requirements/user_stories/asset-transfer/workflow-integration.md
+      - Asset Disposal:
+        - Overview: requirements/user_stories/asset-disposal/index.md
+        - Access Management: requirements/user_stories/asset-disposal/access-management.md
+        - Single Asset Disposal: requirements/user_stories/asset-disposal/single-asset-disposal.md
+        - Multi-Asset Disposal: requirements/user_stories/asset-disposal/multi-asset-disposal.md
+        - Disposed Assets Management: requirements/user_stories/asset-disposal/disposed-assets-management.md
+        - Workflow Integration: requirements/user_stories/asset-disposal/workflow-integration.md
+      - Schedule Management:
+        - Overview: requirements/user_stories/schedule-management/index.md
+        - Master Data Management: requirements/user_stories/schedule-management/master-data.md
+        - Template Management: requirements/user_stories/schedule-management/templates.md
+        - Schedule Definition: requirements/user_stories/schedule-management/definition.md
+        - Activity Management: requirements/user_stories/schedule-management/activities.md
+      - Depreciation Module:
+        - Overview: requirements/user_stories/depreciation-module/index.md
+        - Asset Parameters Management: requirements/user_stories/depreciation-module/asset-parameters-management.md
+        - Depreciation Calculation Engine: requirements/user_stories/depreciation-module/depreciation-calculation-engine.md
+        - Net Book Value Calculation: requirements/user_stories/depreciation-module/net-book-value-calculation.md
+        - Disposal Integration: requirements/user_stories/depreciation-module/disposal-integration.md
+        - Reporting and Analytics: requirements/user_stories/depreciation-module/reporting-analytics.md
+      - Floor Plan Integration:
+        - Overview: requirements/user_stories/floor-plan-integration/index.md
+        - Implementation Sequence: requirements/user_stories/floor-plan-integration/IMPLEMENTATION_SEQUENCE.md
+        - Floor Plan Import Management: requirements/user_stories/floor-plan-integration/floor-plan-import-management.md
+        - Sub-Location Management: requirements/user_stories/floor-plan-integration/asset-location-assignment.md
+        - RFID Integration: requirements/user_stories/floor-plan-integration/real-time-tracking-visualization.md
+        - Changes Summary: requirements/user_stories/floor-plan-integration/CHANGES_SUMMARY.md
+      - RFID Edge Device:
+        - Overview: requirements/user_stories/rfid-edge-device/index.md
+        - RFID Reader Configuration: requirements/user_stories/rfid-edge-device/rfid-reader-configuration.md
+        - RFID SDK Implementation: requirements/user_stories/rfid-edge-device/rfid-sdk-implementation.md
+        - RFID Data Transmission: requirements/user_stories/rfid-edge-device/rfid-data-transmission.md
+      - RFID Middleware:
+        - Overview: requirements/user_stories/rfid-middleware/index.md
+        - Data Deduplication: requirements/user_stories/rfid-middleware/data-deduplication.md
+        - JSON Conversion: requirements/user_stories/rfid-middleware/json-conversion.md
+        - Message Queuing: requirements/user_stories/rfid-middleware/message-queuing.md
+      - RFID Django Integration:
+        - Overview: requirements/user_stories/rfid-django-integration/index.md
+        - Message Processing: requirements/user_stories/rfid-django-integration/message-processing.md
+        - Event Association: requirements/user_stories/rfid-django-integration/event-association.md
+        - Record Updates: requirements/user_stories/rfid-django-integration/record-updates.md
+        - Workflow Completion: requirements/user_stories/rfid-django-integration/workflow-completion.md
+      - Audit Management:
+        - Overview: requirements/user_stories/audit-management/index.md
+        - Audit Lifecycle Management: requirements/user_stories/audit-management/audit-lifecycle-management.md
+        - Audit Notifications: requirements/user_stories/audit-management/audit-notifications.md
+        - Audit Request Management: requirements/user_stories/audit-management/audit-request-management.md
+        - Audit Task Execution: requirements/user_stories/audit-management/audit-task-execution.md
+      - Dashboard Reporting:
+        - Overview: requirements/user_stories/dashboard-reporting/index.md
+        - Activity Metrics Visualization: requirements/user_stories/dashboard-reporting/activity-metrics-visualization.md
+        - Asset Disposal Visualization: requirements/user_stories/dashboard-reporting/asset-disposal-visualization.md
+        - Asset Status Visualization: requirements/user_stories/dashboard-reporting/asset-status-visualization.md
+        - Asset Transfer Visualization: requirements/user_stories/dashboard-reporting/asset-transfer-visualization.md
+        - Dashboard Customization: requirements/user_stories/dashboard-reporting/dashboard-customization.md
+        - Visualization Framework: requirements/user_stories/dashboard-reporting/visualization-framework.md
+      - User Management:
+        - Overview: requirements/user_stories/user-management/index.md
+        - Admin Portal: requirements/user_stories/user-management/admin-portal.md
+        - Asset Access Control: requirements/user_stories/user-management/asset-access-control.md
+        - Organization Management: requirements/user_stories/user-management/organization-management.md
+        - Role Management: requirements/user_stories/user-management/role-management.md
+        - SSO Integration: requirements/user_stories/user-management/sso-integration.md
+        - User Management: requirements/user_stories/user-management/user-management.md
+    - Tasks:
+      - Overview: requirements/tasks/index.md
+      - Asset Lifecycle Management Tasks: requirements/tasks/asset-lifecycle-management/index.md
+      - Master Data Management Tasks: requirements/tasks/master-data-management/index.md
+      - Asset Transfer Tasks:
+        - Overview: requirements/tasks/asset-transfer/index.md
+        - Backend Tasks: requirements/tasks/asset-transfer/backend-tasks.md
+        - Frontend Tasks Part 1: requirements/tasks/asset-transfer/frontend-tasks-part1.md
+        - Frontend Tasks Part 2: requirements/tasks/asset-transfer/frontend-tasks-part2.md
+      - Asset Disposal Tasks:
+        - Overview: requirements/tasks/asset-disposal/index.md
+        - Backend Tasks: requirements/tasks/asset-disposal/backend-tasks.md
+        - Frontend Tasks: requirements/tasks/asset-disposal/frontend-tasks.md
+      - Schedule Management Tasks:
+        - Overview: requirements/tasks/schedule-management/index.md
+        - Implementation Summary: requirements/tasks/schedule-management/schedule-management-task-summary.md
+  - Project Plan:
+    - Overview: project_plan/index.md
+  - Design:
+    - Architecture: design/architecture.md
+    - UI/UX Design: design/ui-ux.md
+    - UI Design System: design/index.md
+    - Components: design/ui-designs/components/index.md
+  - Technology Stack:
+    - Overview: techstack/index.md
+    - Architecture: techstack/architecture.md
+    - System Design: techstack/system-design.md
+    - Frontend Architecture: techstack/frontend-architecture.md
+    - Backend Architecture: techstack/backend-architecture.md
+  - Code Documentation:
+    - Overview: code/index.md
+    - Frontend: code/frontend/index.md
+    - Backend: code/backend/index.md
+  - UI Builder:
+    - Overview: ui-builder/index.md
+    - Tasks: ui-builder/tasks/index.md
+  - Custom Forms:
+    - Overview: custom-forms/index.md
+    - Settings:
+      - Custom Forms, Fields, List Master & System Fields: custom-forms/settings.md
+      - Asset Form Integration: custom-forms/asset-form-integration.md
+    - Feature Documentation: features/custom-forms-documentation.md
+    - API Reference: api/custom-forms-api-reference.md
+    - Integration Guide: guides/custom-forms-integration-guide.md
+    - Setup Guide: setup/custom-forms-setup-guide.md
+    - Usage Examples: examples/custom-forms-usage-examples.md
+  - Troubleshooting:
+    - Docker Documentation Setup: troubleshooting/docker-docs-setup.md
+
+# Plugins
+plugins:
+  - search
+  - minify:
+      minify_html: true
+
+# Extra settings
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/yourusername
+    - icon: fontawesome/brands/twitter
+      link: https://twitter.com/yourusername
+  version:
+    provider: mike

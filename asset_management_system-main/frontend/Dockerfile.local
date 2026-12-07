@@ -1,0 +1,18 @@
+# Development base image
+FROM node:24-alpine
+
+# Set working directory
+WORKDIR /app
+
+# Install dependencies first
+COPY package*.json ./
+RUN npm install
+
+# Copy source files (optional in dev with volume mounting)
+COPY . .
+
+# Expose your dev server port (adjust if not 3000)
+EXPOSE 3000
+
+# Default command: start dev server
+CMD ["npm", "run", "dev"]

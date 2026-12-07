@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Asset Lifecycle Management - Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50">
+  <div class="flex h-screen overflow-hidden">
+    <!-- Sidebar Component (Placeholder) -->
+    <aside class="w-64 bg-gray-800 text-white h-screen fixed left-0 top-0 overflow-y-auto transition-all duration-300" data-component="sidebar" data-collapsed="false">
+      <!-- Sidebar content would be included here -->
+      <div class="p-4 border-b border-gray-700">
+        <div class="flex items-center">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-blue-400" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M4 4a2 2 0 012-2h8a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm3 1h6v4H7V5zm6 6H7v2h6v-2z" clip-rule="evenodd" />
+            <path d="M7 14h6v2H7v-2z" />
+          </svg>
+          <span class="ml-2 text-xl font-semibold">AMS</span>
+        </div>
+      </div>
+      <nav class="mt-4">
+        <div class="px-4 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">
+          Asset Management
+        </div>
+        <ul>
+          <li>
+            <a href="#dashboard" class="flex items-center px-4 py-3 bg-gray-700 text-white rounded-md transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+              </svg>
+              <span>Dashboard</span>
+            </a>
+          </li>
+          <!-- Other menu items would be included here -->
+        </ul>
+      </nav>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="flex-1 overflow-auto ml-64">
+      <!-- Header Component (Placeholder) -->
+      <header class="flex items-center justify-between p-4 bg-white shadow-sm border-b border-gray-200">
+        <div class="flex items-center">
+          <button class="mr-4 text-gray-500 hover:text-gray-700 focus:outline-none">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <h1 class="text-xl font-semibold text-gray-800">Asset Lifecycle Dashboard</h1>
+        </div>
+        <div class="flex items-center">
+          <span class="text-sm font-medium text-gray-700 mr-2">John Doe</span>
+          <div class="h-8 w-8 rounded-full bg-blue-500 flex items-center justify-center text-white font-medium text-sm">
+            JD
+          </div>
+        </div>
+      </header>
+
+      <!-- Dashboard Content -->
+      <div class="p-6">
+        <!-- Quick Actions -->
+        <div class="mb-6">
+          <div class="flex justify-between items-center mb-4">
+            <h2 class="text-lg font-medium text-gray-800">Quick Actions</h2>
+          </div>
+          <div class="flex space-x-4">
+            <button class="inline-flex items-center px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+              </svg>
+              <span>Acquire Asset</span>
+            </button>
+            <button class="inline-flex items-center px-4 py-2 bg-green-500 text-white rounded-md hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7l4-4m0 0l4 4m-4-4v18" />
+              </svg>
+              <span>Deploy Asset</span>
+            </button>
+            <button class="inline-flex items-center px-4 py-2 bg-indigo-500 text-white rounded-md hover:bg-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+              </svg>
+              <span>Transfer Asset</span>
+            </button>
+            <button class="inline-flex items-center px-4 py-2 bg-yellow-500 text-white rounded-md hover:bg-yellow-600 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:ring-offset-2 transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              <span>Maintenance</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Asset Status Summary -->
+        <div class="mb-8">
+          <div class="flex justify-between items-center mb-4">
+            <h2 class="text-lg font-medium text-gray-800">Asset Status Summary</h2>
+            <div class="flex items-center">
+              <span class="text-sm text-gray-500 mr-2">View:</span>
+              <select class="text-sm border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                <option>All Assets</option>
+                <option>IT Equipment</option>
+                <option>Furniture</option>
+                <option>Vehicles</option>
+                <option>Machinery</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+            <!-- Status cards would be included here -->
+            <!-- New Assets -->
+            <div class="bg-white rounded-lg shadow-md p-4 border-l-4 border-blue-500">
+              <div class="flex justify-between items-start">
+                <div>
+                  <p class="text-sm font-medium text-gray-500">New</p>
+                  <div class="mt-1 flex items-baseline">
+                    <h3 class="text-2xl font-semibold text-gray-900">125</h3>
+                    <p class="ml-2 flex items-baseline text-sm font-medium text-green-600">
+                      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 self-center" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+                      </svg>
+                      <span class="ml-1">12%</span>
+                    </p>
+                  </div>
+                </div>
+                <div class="p-2 bg-blue-100 rounded-md">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Other status cards would be included here -->
+          </div>
+        </div>
+
+        <!-- Asset Lifecycle Distribution & Recent Activities -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+          <!-- Asset Lifecycle Distribution Chart -->
+          <div class="lg:col-span-2">
+            <div class="bg-white rounded-lg shadow-md overflow-hidden">
+              <div class="px-4 py-3 border-b border-gray-200">
+                <h3 class="text-lg font-medium text-gray-800">Asset Lifecycle Distribution</h3>
+              </div>
+              <div class="p-4">
+                <!-- Placeholder for chart -->
+                <div class="h-64 bg-gray-100 rounded-lg flex items-center justify-center">
+                  <p class="text-gray-500">Asset Lifecycle Distribution Chart</p>
+                </div>
+                <div class="mt-4 grid grid-cols-3 gap-4 text-center">
+                  <div>
+                    <p class="text-sm font-medium text-gray-500">Average Lifespan</p>
+                    <p class="text-lg font-semibold text-gray-800">4.2 years</p>
+                  </div>
+                  <div>
+                    <p class="text-sm font-medium text-gray-500">Utilization Rate</p>
+                    <p class="text-lg font-semibold text-gray-800">87%</p>
+                  </div>
+                  <div>
+                    <p class="text-sm font-medium text-gray-500">Maintenance Cost</p>
+                    <p class="text-lg font-semibold text-gray-800">$45,320</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          
+          <!-- Recent Activities -->
+          <div>
+            <div class="bg-white rounded-lg shadow-md overflow-hidden h-full">
+              <div class="px-4 py-3 border-b border-gray-200">
+                <h3 class="text-lg font-medium text-gray-800">Recent Activities</h3>
+              </div>
+              <div class="p-4">
+                <div class="space-y-4">
+                  <!-- Activity items would be included here -->
+                  <div class="flex items-start">
+                    <div class="flex-shrink-0 h-8 w-8 rounded-full bg-blue-100 flex items-center justify-center">
+                      <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                      </svg>
+                    </div>
+                    <div class="ml-3">
+                      <p class="text-sm font-medium text-gray-900">New laptop acquired</p>
+                      <p class="text-xs text-gray-500">Today at 10:30 AM</p>
+                    </div>
+                  </div>
+                  <!-- More activity items would be included here -->
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recent Assets -->
+        <div class="mb-8">
+          <div class="flex justify-between items-center mb-4">
+            <h2 class="text-lg font-medium text-gray-800">Recent Assets</h2>
+            <a href="#" class="text-sm font-medium text-blue-500 hover:text-blue-700">View All</a>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <!-- Asset cards would be included here -->
+            <!-- Asset Card Component (Placeholder) -->
+            <div class="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-lg transition-shadow">
+              <div class="p-4">
+                <div class="flex justify-between items-start">
+                  <div>
+                    <h3 class="text-lg font-medium text-gray-800">Laptop Dell XPS 15</h3>
+                    <p class="text-sm text-gray-500">ID: AST-12345</p>
+                  </div>
+                  <div>
+                    <span class="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                      Deployed
+                    </span>
+                  </div>
+                </div>
+                <!-- More asset details would be included here -->
+              </div>
+            </div>
+            <!-- More asset cards would be included here -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

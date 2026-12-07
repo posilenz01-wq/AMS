@@ -1,0 +1,84 @@
+# -----------------------------------------------------------------------------
+# RFID Middleware - Development
+# MQTT -> RabbitMQ
+# -----------------------------------------------------------------------------
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rfid-middleware-deployment
+  namespace: development
+  labels:
+    app: rfid-middleware
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rfid-middleware
+  template:
+    metadata:
+      labels:
+        app: rfid-middleware
+    spec:
+      containers:
+        - name: rfid-middleware
+          image: {{RFID_MIDDLEWARE_IMAGE}}
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - python
+            - src/app.py
+
+          env:
+            - name: MQTT_HOST
+              value: "mosquitto-service"
+
+            - name: MQTT_PORT
+              value: "1883"
+
+            - name: MQTT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mqtt-consumer-secret
+                  key: username
+
+            - name: MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mqtt-consumer-secret
+                  key: password
+
+            - name: MQTT_TOPIC_FILTER
+              value: "ams/t/+/r/+"
+
+            - name: RABBITMQ_HOST
+              value: "rabbitmq-service"
+
+            - name: RABBITMQ_PORT
+              value: "5672"
+
+            - name: RABBITMQ_VHOST
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: vhost
+
+            - name: RABBITMQ_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: username
+
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: password
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"

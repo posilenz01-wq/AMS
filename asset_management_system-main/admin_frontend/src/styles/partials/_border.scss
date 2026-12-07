@@ -1,0 +1,18 @@
+@use './color' as color;
+
+.bordered{
+    border: 1px solid color.$theme_border;
+}
+
+.border_bottom{
+    border-bottom: 1px solid color.$theme_border;
+}
+.border_top{
+    border-top: 1px solid color.$theme_border;
+}
+.border_left{
+    border-left: 1px solid color.$theme_border;
+}
+.border_right{
+    border-right: 1px solid color.$theme_border;
+}

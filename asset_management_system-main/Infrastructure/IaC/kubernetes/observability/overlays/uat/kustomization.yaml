@@ -1,0 +1,226 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: observability
+
+# Extend the base layer
+resources:
+  - ../../base
+  - secrets/secret-provider-class.yaml
+
+# ── Namespace label patch ────────────────────────────────────────────────────
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: observability
+        labels:
+          environment: uat
+    target:
+      kind: Namespace
+      name: observability
+
+  # ── Grafana: inject UAT root URL ───────────────────────────────────────────
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: grafana
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: grafana
+                env:
+                  - name: GF_SERVER_ROOT_URL
+                    value: "https://grafana.uat.gwcassetvision.com"
+    target:
+      kind: Deployment
+      name: grafana
+
+  # ── Ingress: use letsencrypt-staging + uat host + uat TLS secret ──────────
+  - patch: |-
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: observability-ingress
+        namespace: observability
+        annotations:
+          cert-manager.io/cluster-issuer: "letsencrypt-prod"
+
+          # The new hosts route directly from /, so regex rewriting is removed.
+          nginx.ingress.kubernetes.io/rewrite-target: null
+          nginx.ingress.kubernetes.io/use-regex: null
+      spec:
+        tls:
+          - hosts:
+              - grafana.uat.gwcassetvision.com
+            secretName: uat-grafana-tls
+
+          - hosts:
+              - prometheus.uat.gwcassetvision.com
+            secretName: uat-prometheus-tls
+
+          - hosts:
+              - alerts.uat.gwcassetvision.com
+            secretName: uat-alertmanager-tls
+
+        rules:
+          - host: grafana.uat.gwcassetvision.com
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: grafana
+                      port:
+                        number: 3000
+
+          - host: prometheus.uat.gwcassetvision.com
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: prometheus
+                      port:
+                        number: 9090
+
+          - host: alerts.uat.gwcassetvision.com
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: alertmanager
+                      port:
+                        number: 9093
+    target:
+      kind: Ingress
+      name: observability-ingress
+
+  # ── Celery exporter: point to UAT Redis, not production ──────────────────
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: celery-exporter
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: celery-exporter
+                env:
+                  - name: CELERY_BROKER_URL
+                    value: "redis://redis-service.uat.svc.cluster.local:6379/3"
+    target:
+      kind: Deployment
+      name: celery-exporter
+
+  # ── UAT resource reduction: smaller Prometheus for lower traffic ──────────
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: prometheus
+        namespace: observability
+      spec:
+        template:
+          spec:
+            containers:
+              - name: prometheus
+                args:
+                  - '--config.file=/etc/prometheus/prometheus.yml'
+                  - '--storage.tsdb.path=/prometheus'
+                  - '--storage.tsdb.retention.time=7d'
+                  - '--storage.tsdb.retention.size=10GB'
+                  - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+                  - '--web.console.templates=/usr/share/prometheus/consoles'
+                  - '--web.enable-lifecycle'
+                  - '--web.enable-admin-api'
+                resources:
+                  requests:
+                    cpu: 250m
+                    memory: 1Gi
+                  limits:
+                    cpu: 1000m
+                    memory: 2Gi
+    target:
+      kind: Deployment
+      name: prometheus
+
+  # ── UAT PVC reduction: smaller storage ────────────────────────────────────
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: prometheus-storage
+        namespace: observability
+      spec:
+        resources:
+          requests:
+            storage: 15Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: prometheus-storage
+
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: loki-storage
+        namespace: observability
+      spec:
+        resources:
+          requests:
+            storage: 15Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: loki-storage
+
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: tempo-storage
+        namespace: observability
+      spec:
+        resources:
+          requests:
+            storage: 10Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: tempo-storage
+
+# ── ConfigMap replacements: UAT-specific config files ────────────────────────
+configMapGenerator:
+  - name: prometheus-config
+    namespace: observability
+    behavior: replace
+    files:
+      - prometheus.yml=configs/prometheus.yml
+
+  - name: promtail-config
+    namespace: observability
+    behavior: replace
+    files:
+      - promtail.yaml=configs/promtail.yaml
+
+  - name: alertmanager-config
+    namespace: observability
+    behavior: replace
+    files:
+      - alertmanager.yml=configs/alertmanager.yml
+      - email-template.tmpl=configs/email-template.tmpl
+
+  - name: tempo-config
+    namespace: observability
+    behavior: replace
+    files:
+      - tempo.yaml=configs/tempo.yaml

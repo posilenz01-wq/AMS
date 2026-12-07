@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Asset Reporting & Analytics</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50">
+  <div class="flex">
+    <!-- Sidebar -->
+    <div data-component="Sidebar" class="w-64 bg-gray-800 text-white h-screen fixed left-0 top-0">
+      <!-- See: components/sidebar.html -->
+    </div>
+    <!-- Main Content -->
+    <div class="ml-64 flex-1 min-h-screen">
+      <!-- Header -->
+      <div data-component="Header" class="flex items-center justify-between p-4 bg-white shadow-sm border-b border-gray-200">
+        <h1 class="text-2xl font-bold" data-prop="title">Asset Reporting & Analytics</h1>
+        <div class="flex items-center space-x-4">
+          <span class="inline-block w-8 h-8 bg-gray-300 rounded-full"></span>
+        </div>
+      </div>
+      <!-- Page Content -->
+      <div class="p-6 space-y-8">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div data-component="StatsCard" class="bg-white rounded-lg shadow-md p-4 border-l-4 border-blue-500">
+            <div class="text-sm text-gray-500">Total Assets</div>
+            <div class="text-2xl font-bold" data-prop="totalAssets">2,500</div>
+          </div>
+          <div data-component="StatsCard" class="bg-white rounded-lg shadow-md p-4 border-l-4 border-green-500">
+            <div class="text-sm text-gray-500">Active Assets</div>
+            <div class="text-2xl font-bold" data-prop="activeAssets">2,100</div>
+          </div>
+          <div data-component="StatsCard" class="bg-white rounded-lg shadow-md p-4 border-l-4 border-red-500">
+            <div class="text-sm text-gray-500">Disposed Assets</div>
+            <div class="text-2xl font-bold" data-prop="disposedAssets">320</div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="bg-white rounded-lg shadow-md p-6">
+            <h2 class="text-lg font-semibold mb-4">Lifecycle Stage Distribution</h2>
+            <div data-component="PieChart" class="w-full h-64" data-prop-title="Stage Distribution"></div>
+          </div>
+          <div class="bg-white rounded-lg shadow-md p-6">
+            <h2 class="text-lg font-semibold mb-4">Asset Value Over Time</h2>
+            <div data-component="LineChart" class="w-full h-64" data-prop-title="Value Over Time"></div>
+          </div>
+        </div>
+        <div class="bg-white rounded-lg shadow-md p-6">
+          <h2 class="text-lg font-semibold mb-4">Maintenance Cost by Category</h2>
+          <div data-component="BarChart" class="w-full h-64" data-prop-title="Maintenance Cost"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,424 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    container_name: backend_ams_instance
+    command: >
+      sh -c "
+          python manage.py runserver 0.0.0.0:8000"
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      - admin_db
+      - db
+      - redis
+    env_file:
+      - ./backend/.env
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development  
+      - INFRA_PROVIDER=azure
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '0.25'          # Limit to 0.25 CPU cores
+    #       memory: 512M           # Optional: Memory limit
+    #     reservations:
+    #       cpus: '0.1'          # Reserve 0.1 CPU cores (equivalent to 100m)
+    #       memory: 512M         # Optional: Memory reservation
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    command: celery -A asset_management_system worker -l info
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - admin_db
+      - db
+      - redis
+    env_file:
+      - ./backend/.env
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development
+      - INFRA_PROVIDER=azure
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'          # Limit to 0.5 CPU cores
+          memory: 2G           # Optional: Memory limit
+        reservations:
+          cpus: '0.1'          # Reserve 0.1 CPU cores (equivalent to 100m)
+          memory: 512M         # Optional: Memory reservation
+    # networks:
+    #   - ams-network
+
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    command: celery -A asset_management_system beat -l info
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - admin_db
+      - db
+      - redis
+    env_file:
+      - ./backend/.env
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development
+      - INFRA_PROVIDER=azure
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.local
+    container_name: frontend_ams_instance
+    command: npm run dev
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    env_file:
+      - ./frontend/.env
+    environment:
+      - CHOKIDAR_USEPOLLING=true
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+
+  admin_frontend:
+    build:
+      context: ./admin_frontend
+      dockerfile: Dockerfile.local
+    container_name: frontend_admin_ams_instance
+    command: npm run dev
+    ports:
+      - "3001:3000"
+    depends_on:
+      - backend
+    env_file:
+      - ./admin_frontend/.env
+    environment:
+      - CHOKIDAR_USEPOLLING=true
+    volumes:
+      - ./admin_frontend:/app
+      - admin_frontend_node_modules:/app/node_modules
+
+  db:
+    image: postgres:16-alpine
+    container_name: postgres_ams_instance
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data/
+    environment:
+      - POSTGRES_DB=asset_management
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    ports:
+      - "5432:5432"
+    command: >
+      postgres 
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c log_min_duration_statement=100
+      -c log_statement=all
+      -c log_duration=on
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'          # Limit to 0.25 CPU cores
+          memory: 2G           # Optional: Memory limit
+        reservations:
+          cpus: '0.1'          # Reserve 0.1 CPU cores (equivalent to 100m)
+          memory: 512M         # Optional: Memory reservation
+
+  admin_db:
+    image: postgres:16-alpine
+    container_name: postgres_admin_ams_instance
+    volumes:
+      - postgres_admin_data:/var/lib/postgresql/data/
+    environment:
+      - POSTGRES_DB=asset_management_admin
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    ports:
+      - "5433:5432"
+    command: >
+      postgres 
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c log_min_duration_statement=100
+      -c log_statement=all
+      -c log_duration=on
+
+  redis:
+    image: redis:6-alpine
+    container_name: redis_ams_instance
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+
+  # --- Prod WS-role test harness (opt-in, gated behind the "prod-split-test" profile ---
+  # --- so plain `docker-compose up` never starts this)                               ---
+  #
+  # Runs the same `daphne` invocation that backend/docker/run.sh's SERVER_ROLE=ws
+  # branch uses (the actual production entrypoint for ASGI/WebSocket traffic), inlined
+  # directly here instead of going through run.sh — the ws role never touches run.sh's
+  # migrate/collectstatic/admin-init gating (that's web-role-only), so there's nothing
+  # left for the script to do for this role beyond launching daphne. Run explicitly with:
+  #   docker-compose -f docker-compose.admin.yml --profile prod-split-test up backend_ws
+  #
+  # Then verify:
+  #   curl -i -H "Connection: Upgrade" -H "Upgrade: websocket" \
+  #        -H "Sec-WebSocket-Version: 13" \
+  #        -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+  #        http://localhost:8003/ws/notifications/               # daphne: 403 (rejected auth, but upgrade path is live)
+  backend_ws:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    container_name: backend_ws_ams_instance
+    command: daphne -b 0.0.0.0 -p 8000 asset_management_system.asgi:application
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8003:8000"
+    depends_on:
+      - admin_db
+      - db
+      - redis
+    env_file:
+      - ./backend/.env
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development
+
+  ams_user_guides:
+    build:
+      context: ./ams_user_guides
+      dockerfile: Dockerfile
+      # Dev uses the mkdocs "builder" stage (live-reload `serve`); the final
+      # stage is nginx (prod/K8s) and has no `serve` command.
+      target: builder
+    container_name: docs_ams_instance
+    ports:
+      - "8080:8000"
+    volumes:
+      - ./ams_user_guides:/docs
+    command: serve --dev-addr=0.0.0.0:8000
+
+# node_modules for the frontend/admin_frontend containers are kept in named
+# volumes (instead of anonymous `/app/node_modules` mounts) so they persist
+# and get reused across container rebuilds instead of docker minting a new
+# hashed volume every time. When package.json/package-lock.json changes
+# (dependency added, removed, or updated), refresh the volume with:
+#
+#   docker-compose -f docker-compose.admin.yml down
+#   docker volume rm asset_management_system_frontend_node_modules
+#   docker volume rm asset_management_system_admin_frontend_node_modules
+#   docker-compose -f docker-compose.admin.yml up --build frontend admin_frontend
+#
+# (volume names are prefixed with the compose project name, normally the
+# parent folder name - run `docker volume ls` to confirm the exact name if
+# unsure). Alternatively, without removing the volume, you can reinstall in
+# place: `docker-compose -f docker-compose.admin.yml exec frontend npm install`.
+
+  # Standalone MQTT broker for RFID scan ingestion. Unrelated to rfid-middleware's own
+  # Mosquitto instance (separate compose file, separate auth, no shared network/volumes).
+  # See mosquitto/README.md for setup, sizing rationale, and benchmarking.
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: mosquitto_ams_instance
+    restart: unless-stopped
+    ports:
+      - "1883:1883"   # Plain MQTT, no TLS (by design — local/dev use). Firewall this
+                      # port off before any traffic beyond local/dev reaches this host.
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/secrets:/mosquitto/secrets:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+      # NOTE: rfid-middleware's MQTT password is a directory bind mount (mosquitto/secrets/),
+      # not Compose's file-based `secrets:` mechanism. Compose secrets bind-mount a single
+      # file, which is unreliable on Docker Desktop for Windows' host file-sharing layer
+      # (observed: "not a directory" mount errors) and also requires the source file to
+      # exist before the container can be created at all — a chicken-and-egg problem
+      # since that file is only populated by bootstrap-dynsec.sh Phase B, which itself
+      # requires the broker to already be running. A directory bind mount sidesteps both
+      # issues: the directory can exist (even empty) before first start, and
+      # rfid_middleware simply can't authenticate until Phase B populates the file — same
+      # security property (password only ever exists as file content, never in this
+      # compose file or in `environment:`), more portable mechanism. The healthcheck
+      # below no longer depends on anything in this directory — see its own comment.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+      # max_connections=2000 (2x the 1,000-session target, for rolling-restart overlap)
+      # needs ~2,000 client-socket FDs + ~10-20 internal FDs (listener sockets,
+      # persistence db, log file, epoll). Practical ceiling ~2,100-2,500. 65536 gives
+      # >25x headroom at effectively zero cost (raising nofile doesn't pre-allocate
+      # memory). Default container nofile (1024) would hard-cap the broker well below
+      # the 1,000-session target.
+    stop_grace_period: 120s
+      # On `docker compose down`/restart, Docker sends SIGTERM then waits this long
+      # before SIGKILL. With `persistence true`, clean shutdown must serialize the full
+      # in-memory session/message store to /mosquitto/data first. Worst case: one
+      # persistent session holding the full max_queued_messages=1,000,000 backlog. At a
+      # conservative worst-case persistence-write throughput (~10,000 records/sec), a
+      # full 1M-message snapshot write is ~100s; 120s adds ~20% margin. Docker's default
+      # 10s grace period would SIGKILL mid-write on every deploy/restart and silently
+      # lose everything queued since the last autosave tick.
+      # ENGINEERING ESTIMATE, NOT A MEASUREMENT — validate with a "SIGTERM under a
+      # 1M-message backlog" benchmark run (see mosquitto/bench/) and raise this, or
+      # lower autosave_interval to 30s as an additional safety net, if needed.
+    healthcheck:
+      # Uses a dedicated low-privilege dynsec user (see mosquitto/scripts/bootstrap-dynsec.sh),
+      # scoped to ONLY $SYS/broker/uptime — never the dynsec admin account. Fixed
+      # username/password (both "healthcheck"), hardcoded here rather than generated +
+      # read from a secrets file: this account can only ever read the broker's own
+      # uptime value, so a predictable credential is an acceptable tradeoff for not
+      # needing the secrets bind mount (or a `$(cat ...)` read at every tick) just for
+      # this one low-stakes account. This does NOT remove the Phase B dependency itself —
+      # the "healthcheck" dynsec client still doesn't exist until bootstrap-dynsec.sh
+      # Phase B creates it, so the container still reports unhealthy until that's run at
+      # least once; what's gone is the extra step of also generating and reading a
+      # password file for it.
+      test: [
+        "CMD-SHELL",
+        "mosquitto_sub -h localhost -p 1883 -u healthcheck -P healthcheck -t '$$SYS/broker/uptime' -C 1 -W 8 -i healthcheck-probe || exit 1"
+      ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # Standalone RabbitMQ broker for the RFID ingestion pipeline (the "RabbitMQ Broker" /
+  # "Async Worker" / "Dead Letter Queue" stages in
+  # docs/requirements/rfid/rfid-architecture-diagram.md). Unrelated to rfid-middleware's
+  # own RabbitMQ instance (separate compose file in rfid-middleware/, separate
+  # RABBITMQ_DEFAULT_USER/PASS, no shared network or volume) — same reasoning as the
+  # standalone mosquitto broker above. See rabbitmq/README.md for setup.
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq_ams_instance
+    restart: unless-stopped
+    ports:
+      - "5672:5672"   # AMQP — no TLS (by design, local/dev only, same posture as mosquitto's
+                      # 1883 listener). Firewall this off before any traffic beyond
+                      # local/dev reaches this host.
+      - "15672:15672" # Management UI: http://localhost:15672
+    env_file:
+      - ./rabbitmq/.env
+      # RABBITMQ_DEFAULT_USER/PASS/VHOST, gitignored — see rabbitmq/.env.example. Read
+      # directly by the official image's bootstrap entrypoint; never put credentials in
+      # `environment:` in this tracked file.
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # RFID MQTT -> RabbitMQ producer (rfid-middleware/, a separate service/repo dir -
+  # see rfid-middleware/README.md). Subscribes to the mosquitto broker above and
+  # publishes each reader's raw scan to the rabbitmq broker above, one dedicated
+  # queue per tenant.
+  rfid_middleware:
+    build:
+      context: ./rfid-middleware
+      dockerfile: Dockerfile
+    container_name: rfid_middleware_ams_instance
+    restart: on-failure
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - ./rfid-middleware/.env
+      # MQTT_HOST/RABBITMQ_HOST in this file must point at the mosquitto/rabbitmq
+      # services above, NOT rfid-middleware's own standalone docker-compose.yml
+      # brokers (see mosquitto/README.md and rabbitmq/README.md - two unrelated
+      # broker pairs, do not cross-wire them). RABBITMQ_VHOST must match
+      # rabbitmq/.env's RABBITMQ_DEFAULT_VHOST (/ams), not rfid-middleware's own
+      # default of /. RABBITMQ_USERNAME/PASSWORD must match rabbitmq/.env's
+      # RABBITMQ_DEFAULT_USER/PASS, not guest/guest.
+      #
+      # MQTT_USERNAME/PASSWORD: mosquitto/scripts/bootstrap-dynsec.sh (Phase B)
+      # provisions this service's own consumer identity - username
+      # rfid-middleware-svc, scoped via middleware-consumer-role to subscribe
+      # (read-only) across ams/t/+/r/+ for every tenant. Password is generated
+      # and written to mosquitto/secrets/rfid_middleware_password.txt
+      # (gitignored) - copy it into rfid-middleware/.env manually.
+    volumes:
+      - ./rfid-middleware:/app
+    command: python src/app.py
+
+  # RFID RabbitMQ -> Django consumer (backend/apps/rfid/middleware/async_worker.py).
+  # Consumes rfid_middleware's per-tenant queues directly via the ORM (no HTTP hop)
+  # and writes raw scans into RFIDTransaction. See
+  # apps/rfid/management/commands/consume_rfid_scans.py.
+  rfid_async_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    restart: on-failure
+    command: python manage.py consume_rfid_scans
+    deploy:
+      replicas: 4
+    volumes:
+      - ./backend:/app
+    depends_on:
+      admin_db:
+        condition: service_started
+      db:
+        condition: service_started
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+      # RABBITMQ_HOST/PORT/USERNAME/PASSWORD/VHOST (see settings/base.py) must
+      # point at the rabbitmq service above and match rabbitmq/.env's
+      # RABBITMQ_DEFAULT_USER/PASS/VHOST (vhost /ams) - not the RABBITMQ_VHOST
+      # default of / in settings/base.py.
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development
+
+  # MCP server (OAuth resource server for AI clients). Same image as backend.
+  mcp:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    container_name: mcp_ams_instance
+    command: uvicorn mcp_server_asgi:application --host 0.0.0.0 --port 8001 --reload
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8001:8001"
+    depends_on:
+      - admin_db
+      - db
+      - redis
+    env_file:
+      - ./backend/.env
+    environment:
+      - DJANGO_SETTINGS_MODULE=settings.development
+      - INFRA_PROVIDER=azure
+
+volumes:
+  postgres_test_data:
+  postgres_admin_data:
+  redis_data:
+  frontend_node_modules:
+  admin_frontend_node_modules:
+  mosquitto_data:
+  mosquitto_log:
+  rabbitmq_data:

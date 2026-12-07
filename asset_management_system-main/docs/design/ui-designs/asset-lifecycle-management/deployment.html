@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Asset Deployment</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50">
+  <div class="flex">
+    <!-- Sidebar -->
+    <div data-component="Sidebar" class="w-64 bg-gray-800 text-white h-screen fixed left-0 top-0">
+      <!-- See: components/sidebar.html -->
+    </div>
+    <!-- Main Content -->
+    <div class="ml-64 flex-1 min-h-screen">
+      <!-- Header -->
+      <div data-component="Header" class="flex items-center justify-between p-4 bg-white shadow-sm border-b border-gray-200">
+        <!-- See: components/header.html -->
+        <h1 class="text-2xl font-bold" data-prop="title">Asset Deployment</h1>
+        <div class="flex items-center space-x-4">
+          <!-- User/Profile/Settings -->
+          <span class="inline-block w-8 h-8 bg-gray-300 rounded-full"></span>
+        </div>
+      </div>
+      <!-- Page Content -->
+      <div class="p-6 space-y-6">
+        <div class="flex justify-between items-center">
+          <h2 class="text-xl font-semibold">Deploy Asset</h2>
+          <button class="btn-primary px-4 py-2 rounded-md bg-blue-600 text-white" data-component="Button" data-prop-variant="primary">Save Deployment</button>
+        </div>
+        <form class="bg-white rounded-lg shadow-md p-6 space-y-4 max-w-2xl">
+          <div data-component="FormGroup" class="mb-4">
+            <label for="asset" class="block font-medium mb-1">Select Asset</label>
+            <select id="asset" name="asset" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="asset"></select>
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="location" class="block font-medium mb-1">Destination Location</label>
+            <select id="location" name="location" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="location"></select>
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="custodian" class="block font-medium mb-1">Assign Custodian</label>
+            <select id="custodian" name="custodian" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="custodian"></select>
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="date" class="block font-medium mb-1">Deployment Date</label>
+            <input type="date" id="date" name="date" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="date" />
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="notes" class="block font-medium mb-1">Notes</label>
+            <textarea id="notes" name="notes" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="notes"></textarea>
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label class="block font-medium mb-1">Deployment Checklist</label>
+            <div class="space-y-2">
+              <div class="flex items-center">
+                <input type="checkbox" id="check1" class="h-4 w-4 text-blue-600 border-gray-300 rounded" data-prop="checklist-1" />
+                <label for="check1" class="ml-2">Checklist Item 1</label>
+              </div>
+              <div class="flex items-center">
+                <input type="checkbox" id="check2" class="h-4 w-4 text-blue-600 border-gray-300 rounded" data-prop="checklist-2" />
+                <label for="check2" class="ml-2">Checklist Item 2</label>
+              </div>
+            </div>
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="signature" class="block font-medium mb-1">Electronic Signature</label>
+            <input type="text" id="signature" name="signature" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="signature" placeholder="Type name for signature" />
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

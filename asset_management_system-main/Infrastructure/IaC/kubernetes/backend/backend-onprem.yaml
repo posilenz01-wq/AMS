@@ -1,0 +1,1082 @@
+# =============================================================================
+# Backend (Django + Gunicorn) + Celery Worker + Celery Beat — On-Premises
+# Namespace  : onprem
+# Key differences from development:
+#   - No Azure CSI secrets-store volumes (plain K8s secrets used instead)
+#   - No wait-for-celery-worker initContainer (removes circular dependency)
+#   - Single replica (POC single-node RKE2)
+#   - CORS/CSRF set to https://192.168.1.205:3000
+#   - ENVIRONMENT=onprem
+# Secrets required (pre-created — see secrets/onprem-app-secrets-template.yaml):
+#   - database-secret, redis-secret, authentik-backend-secret
+#   - azure-tenant-provisioning-secrets (optional: all keys optional: true)
+# =============================================================================
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-deployment
+  namespace: onprem
+  labels:
+    app: asset-mgmt-backend
+    environment: onprem
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: asset-mgmt-backend
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-backend
+    spec:
+      initContainers:
+      # Wait for Redis before starting migrations / gunicorn
+      - name: wait-for-redis
+        image: busybox:1.36
+        command: ['sh', '-c']
+        args:
+          - |
+            set -e
+            echo "⏳ Waiting for Redis at ${REDIS_HOST}:${REDIS_PORT}..."
+            until nc -z "${REDIS_HOST}" "${REDIS_PORT}"; do
+              echo "  Redis not ready yet..."
+              sleep 2
+            done
+            echo "✅ Redis is reachable."
+        env:
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+
+      # Run Django migrations before the main container starts
+      - name: migration
+        image: {{BACKEND_IMAGE}}
+        command: ['/bin/bash', '-c']
+        args:
+        - |
+          set -e
+          echo "🚀 Starting database migrations..."
+
+          echo "📋 Running standard migrations..."
+          python manage.py ams_migrate --noinput
+
+          echo "🔧 Applying tenant migrations..."
+          python manage.py ams_migrate_tenants --noinput
+
+          echo "🎉 All migrations completed successfully!"
+
+          echo "🔄 Adjusting tenants inconsistencies..."
+          python manage.py adjust_inconsistency
+          echo "✅ Tenants inconsistencies adjusted."
+
+        env:
+        - name: CORS_ALLOWED_ORIGINS
+          value: "https://192.168.1.205:3000,https://192.168.1.205:3001"
+        - name: CSRF_TRUSTED_ORIGINS
+          value: "https://192.168.1.205:3000,https://192.168.1.205:3001"
+        - name: REQUEST_LOG_LEVEL
+          value: "INFO"
+        - name: DJANGO_LOG_LEVEL
+          value: "INFO"
+        - name: APP_LOG_LEVEL
+          value: "INFO"
+        # Structured logging — JSON format for Loki/Promtail parsing
+        - name: LOG_FORMAT
+          value: "json"
+
+        # OpenTelemetry — sends traces to Tempo
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: "http://tempo.observability.svc.cluster.local:4317"
+        - name: OTEL_SERVICE_NAME
+          value: "asset-management-backend"
+        - name: OTEL_RESOURCE_ATTRIBUTES
+          value: "deployment.environment=onprem,cluster=asset-management-onprem"
+        - name: OTEL_TRACES_SAMPLER
+          value: "parentbased_traceidratio"
+        - name: OTEL_TRACES_SAMPLER_ARG
+          value: "0.1"
+        - name: ENVIRONMENT
+          value: "onprem"
+        - name: INFRA_PROVIDER
+          value: "onpremise"     
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+        - name: AUTHENTIK_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_BASE_URL
+        - name: AUTHENTIK_OIDC_APP_SLUG
+          value: "ams"
+        - name: AUTHENTIK_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_CLIENT_ID
+        - name: AUTHENTIK_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_CLIENT_SECRET
+        - name: AUTHENTIK_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_API_TOKEN
+        - name: AUTHENTIK_PUBLIC_URL
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_PUBLIC_URL
+        # Admin frontend uses a separate Authentik provider (gwc-admin / voyage-ams-admin).
+        # The backend validates tokens from both frontends, so both client IDs are needed.
+        # NOTE: using value: (not valueFrom:) to avoid kubectl set env merge conflict.
+        - name: AUTHENTIK_ADMIN_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_ADMIN_CLIENT_ID
+        - name: AUTHENTIK_ADMIN_OIDC_APP_SLUG
+          value: "ams-admin"
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: url
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        # Azure credentials (optional on onprem)
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        - name: HASHICORP_VAULT_ROLE_ID
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: role-id
+        - name: HASHICORP_VAULT_SECRET_ID
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: secret-id
+        - name: HASHICORP_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: vault-url
+      containers:
+      - name: backend
+        image: {{BACKEND_IMAGE}}
+        ports:
+        - containerPort: 8000
+        command: ["gunicorn"]
+        args: [
+          "asset_management_system.wsgi:application",
+          "--bind", "0.0.0.0:8000",
+          "--workers", "2",
+          "--worker-class", "sync",
+          "--worker-connections", "1000",
+          "--max-requests", "1000",
+          "--max-requests-jitter", "100",
+          "--timeout", "120"
+          ]
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+        startupProbe:
+          httpGet:
+            path: /health/ready/
+            port: 8000
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 30   # allows ~5 minutes startup
+        readinessProbe:
+          httpGet:
+            path: /health/ready/
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+          successThreshold: 1
+        livenessProbe:
+          httpGet:
+            path: /health/live/
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+        env:
+        - name: CORS_ALLOWED_ORIGINS
+          value: "https://192.168.1.205:3000,https://192.168.1.205:3001"
+        - name: CSRF_TRUSTED_ORIGINS
+          value: "https://192.168.1.205:3000,https://192.168.1.205:3001"
+        - name: REQUEST_LOG_LEVEL
+          value: "INFO"
+        - name: DJANGO_LOG_LEVEL
+          value: "INFO"
+        - name: APP_LOG_LEVEL
+          value: "INFO"
+        # Structured logging — JSON format for Loki/Promtail parsing
+        - name: LOG_FORMAT
+          value: "json"
+
+        # OpenTelemetry — sends traces to Tempo
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: "http://tempo.observability.svc.cluster.local:4317"
+        - name: OTEL_SERVICE_NAME
+          value: "asset-management-backend"
+        - name: OTEL_RESOURCE_ATTRIBUTES
+          value: "deployment.environment=onprem,cluster=asset-management-onprem"
+        - name: OTEL_TRACES_SAMPLER
+          value: "parentbased_traceidratio"
+        - name: OTEL_TRACES_SAMPLER_ARG
+          value: "0.1"
+        - name: ALLOWED_HOSTS
+          value: "*"
+        - name: ENVIRONMENT
+          value: "onprem"
+        - name: INFRA_PROVIDER
+          value: "onpremise"
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: minio-backend-secret
+              key: AWS_ACCESS_KEY_ID
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-backend-secret
+              key: AWS_SECRET_ACCESS_KEY
+        - name: AWS_S3_ENDPOINT_URL
+          value: "http://minio.minio.svc.cluster.local:9000"
+        - name: AWS_S3_PUBLIC_ENDPOINT_URL
+          value: "{{AWS_S3_PUBLIC_ENDPOINT_URL}}"
+        # Without USE_S3=true, settings/production.py never flips DEFAULT_FILE_STORAGE
+        # off Azure (settings/base.py's default) — every credential above would be
+        # injected for nothing and file uploads would silently target unconfigured
+        # Azure Blob Storage instead of MinIO.
+        - name: USE_S3
+          value: "true"
+        - name: AWS_STORAGE_BUCKET_NAME
+          value: "ams-assets"
+        - name: AWS_S3_REGION_NAME
+          value: "us-east-1"
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: url
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        - name: AUTHENTIK_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_BASE_URL
+        - name: AUTHENTIK_OIDC_APP_SLUG
+          value: "ams"
+        - name: AUTHENTIK_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_CLIENT_ID
+        - name: AUTHENTIK_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_CLIENT_SECRET
+        - name: AUTHENTIK_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_API_TOKEN
+        - name: AUTHENTIK_PUBLIC_URL
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_PUBLIC_URL
+        # Admin frontend uses a separate Authentik provider (gwc-admin / voyage-ams-admin).
+        - name: AUTHENTIK_ADMIN_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_ADMIN_CLIENT_ID
+        - name: AUTHENTIK_ADMIN_OIDC_APP_SLUG
+          value: "ams-admin"
+        # middleware.authentik._validate_oidc_token reads these OIDC_* names
+        # (backend/settings/base.py) — they did not exist anywhere on-prem
+        # before, so every bearer-token request was rejected with
+        # "OIDC_OP_JWKS_ENDPOINT is not configured". Derived via Kubernetes'
+        # $(VAR) env substitution from the AUTHENTIK_* values above so no
+        # hostname is hardcoded here.
+        - name: OIDC_RP_CLIENT_ID
+          value: "$(AUTHENTIK_CLIENT_ID)"
+        - name: OIDC_RP_CLIENT_SECRET
+          value: "$(AUTHENTIK_CLIENT_SECRET)"
+        - name: OIDC_RP_CLIENT_ID_ADMIN
+          value: "$(AUTHENTIK_ADMIN_CLIENT_ID)"
+        # JWKS is fetched server-to-server, so the internal AUTHENTIK_BASE_URL is correct here.
+        - name: OIDC_OP_JWKS_ENDPOINT
+          value: "$(AUTHENTIK_BASE_URL)/application/o/$(AUTHENTIK_OIDC_APP_SLUG)/jwks/"
+        - name: OIDC_OP_JWKS_ENDPOINT_ADMIN
+          value: "$(AUTHENTIK_BASE_URL)/application/o/$(AUTHENTIK_ADMIN_OIDC_APP_SLUG)/jwks/"
+        # Issuer must match the token's 'iss' claim, which Authentik stamps with the
+        # externally-reachable URL the browser used — AUTHENTIK_PUBLIC_URL, not the
+        # internal AUTHENTIK_BASE_URL used for JWKS above.
+        - name: OIDC_OP_ISSUER
+          value: "$(AUTHENTIK_PUBLIC_URL)/application/o/$(AUTHENTIK_OIDC_APP_SLUG)/"
+        - name: OIDC_OP_ISSUER_ADMIN
+          value: "$(AUTHENTIK_PUBLIC_URL)/application/o/$(AUTHENTIK_ADMIN_OIDC_APP_SLUG)/"
+        # MQTT (Mosquitto Dynamic Security broker - apps.core.mqtt_security).
+        # MQTT_HOST/PORT match mosquitto-service in mqtt-onprem.yaml (in-cluster
+        # DNS). MQTT_ADMIN_USERNAME/PASSWORD are sourced from mqtt-admin-secret,
+        # same convention as dev/uat (backend-development.yaml,
+        # backend-uat.yaml) - marked optional: true because that broker
+        # (mqtt-onprem.yaml) runs with allow_anonymous true and no dynsec
+        # plugin loaded today, so the secret won't exist on most onprem
+        # installs yet; create mqtt-admin-secret once dynsec is enabled
+        # (same gap already noted on rfid-middleware-onprem.yaml's
+        # MQTT_USERNAME/PASSWORD -> mqtt-consumer-secret). MQTT_PUBLIC_HOST
+        # (shown to physical reader devices) has no externally-reachable
+        # address wired up yet either - set per-deployment, same as
+        # AWS_S3_PUBLIC_ENDPOINT_URL below.
+        - name: MQTT_HOST
+          value: "mosquitto-service"
+        - name: MQTT_PORT
+          value: "1883"
+        - name: MQTT_PUBLIC_HOST
+          value: "{{MQTT_PUBLIC_HOST}}"
+        - name: MQTT_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: username
+              optional: true
+        - name: MQTT_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: password
+              optional: true
+        # Admin user settings
+        - name: ADMIN_EMAIL
+          value: "admin@example.com"
+        - name: ADMIN_FIRST_NAME
+          value: "Admin"
+        - name: ADMIN_LAST_NAME
+          value: "User"
+        - name: ADMIN_PASSWORD
+          value: "admin@123"
+        # File upload settings
+        - name: MAX_UPLOAD_SIZE
+          value: "10"
+        # Azure credentials (optional on onprem)
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        - name: HASHICORP_VAULT_ROLE_ID
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: role-id
+        - name: HASHICORP_VAULT_SECRET_ID
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: secret-id
+        - name: HASHICORP_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: vault-url
+        volumeMounts:
+        - name: static-files
+          mountPath: /app/staticfiles
+        - name: media-files
+          mountPath: /app/mediafiles
+        - name: logs
+          mountPath: /app/logs
+      volumes:
+      - name: static-files
+        emptyDir: {}
+      - name: media-files
+        emptyDir: {}
+      - name: logs
+        emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+  namespace: onprem
+  labels:
+    app: asset-mgmt-backend
+    environment: onprem
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8000
+    targetPort: 8000
+    protocol: TCP
+    name: http
+  selector:
+    app: asset-mgmt-backend
+
+---
+# =============================================================================
+# Celery Worker — On-Premises
+# No Azure CSI volumes; plain K8s secrets
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-worker-deployment
+  namespace: onprem
+  labels:
+    app: asset-mgmt-celery-worker
+    component: worker
+    version: v1
+    environment: onprem
+    app.kubernetes.io/name: onprem-system
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: asset-mgmt-celery-worker
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-celery-worker
+        component: worker
+        version: v1
+    spec:
+      initContainers:
+      - name: wait-for-redis
+        image: busybox:1.36
+        command: ['sh', '-c']
+        args:
+          - |
+            set -e
+            echo "⏳ Waiting for Redis at ${REDIS_HOST}:${REDIS_PORT}..."
+            until nc -z "${REDIS_HOST}" "${REDIS_PORT}"; do sleep 2; done
+            echo "✅ Redis is reachable."
+        env:
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+      containers:
+      - name: celery-worker
+        image: {{BACKEND_IMAGE}}
+        command: ['celery', '-A', 'asset_management_system', 'worker', '--loglevel=info', '--concurrency=2']
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+        livenessProbe:
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - >
+                celery -A asset_management_system inspect ping -t 5
+          initialDelaySeconds: 30
+          periodSeconds: 20
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - >
+                celery -A asset_management_system inspect ping -t 5
+          initialDelaySeconds: 20
+          periodSeconds: 20
+          timeoutSeconds: 10
+          failureThreshold: 3
+        env:
+        - name: ENVIRONMENT
+          value: "onprem"
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+
+        - name: INFRA_PROVIDER
+          value: "onpremise"
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: minio-backend-secret
+              key: AWS_ACCESS_KEY_ID
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-backend-secret
+              key: AWS_SECRET_ACCESS_KEY
+        - name: AWS_S3_ENDPOINT_URL
+          value: "http://minio.minio.svc.cluster.local:9000"
+        - name: AWS_S3_PUBLIC_ENDPOINT_URL
+          value: "{{AWS_S3_PUBLIC_ENDPOINT_URL}}"
+        # Without USE_S3=true, settings/production.py never flips DEFAULT_FILE_STORAGE
+        # off Azure (settings/base.py's default) — every credential above would be
+        # injected for nothing and file uploads would silently target unconfigured
+        # Azure Blob Storage instead of MinIO.
+        - name: USE_S3
+          value: "true"
+        - name: AWS_STORAGE_BUCKET_NAME
+          value: "ams-assets"
+        - name: AWS_S3_REGION_NAME
+          value: "us-east-1"
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: AUTHENTIK_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_BASE_URL
+        - name: AUTHENTIK_OIDC_APP_SLUG
+          value: "ams"
+        - name: AUTHENTIK_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_CLIENT_ID
+        - name: AUTHENTIK_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_CLIENT_SECRET
+        - name: AUTHENTIK_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_API_TOKEN
+        - name: AUTHENTIK_PUBLIC_URL
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_PUBLIC_URL
+        - name: AUTHENTIK_ADMIN_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_ADMIN_CLIENT_ID
+        - name: AUTHENTIK_ADMIN_OIDC_APP_SLUG
+          value: "ams-admin"
+        # See backend-deployment's env above for why these OIDC_* names are needed.
+        - name: OIDC_RP_CLIENT_ID
+          value: "$(AUTHENTIK_CLIENT_ID)"
+        - name: OIDC_RP_CLIENT_SECRET
+          value: "$(AUTHENTIK_CLIENT_SECRET)"
+        - name: OIDC_RP_CLIENT_ID_ADMIN
+          value: "$(AUTHENTIK_ADMIN_CLIENT_ID)"
+        - name: OIDC_OP_JWKS_ENDPOINT
+          value: "$(AUTHENTIK_BASE_URL)/application/o/$(AUTHENTIK_OIDC_APP_SLUG)/jwks/"
+        - name: OIDC_OP_JWKS_ENDPOINT_ADMIN
+          value: "$(AUTHENTIK_BASE_URL)/application/o/$(AUTHENTIK_ADMIN_OIDC_APP_SLUG)/jwks/"
+        - name: OIDC_OP_ISSUER
+          value: "$(AUTHENTIK_PUBLIC_URL)/application/o/$(AUTHENTIK_OIDC_APP_SLUG)/"
+        - name: OIDC_OP_ISSUER_ADMIN
+          value: "$(AUTHENTIK_PUBLIC_URL)/application/o/$(AUTHENTIK_ADMIN_OIDC_APP_SLUG)/"
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        - name: HASHICORP_VAULT_ROLE_ID
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: role-id
+        - name: HASHICORP_VAULT_SECRET_ID
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: secret-id
+        - name: HASHICORP_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: vault-url
+        # MQTT (Mosquitto Dynamic Security broker - apps.core.mqtt_security) -
+        # see the backend container's env block above for the full reasoning.
+        - name: MQTT_HOST
+          value: "mosquitto-service"
+        - name: MQTT_PORT
+          value: "1883"
+        - name: MQTT_PUBLIC_HOST
+          value: "{{MQTT_PUBLIC_HOST}}"
+        - name: MQTT_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: username
+              optional: true
+        - name: MQTT_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: password
+              optional: true
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: terraform-workspace
+          mountPath: /tmp/terraform
+        - name: terraform-cache
+          mountPath: /home/celery/.terraform.d
+      volumes:
+      - name: terraform-workspace
+        emptyDir: {}
+      - name: terraform-cache
+        emptyDir: {}
+
+---
+# =============================================================================
+# Celery Beat — On-Premises
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-beat-deployment
+  namespace: onprem
+  labels:
+    app: asset-mgmt-celery-beat
+    component: scheduler
+    version: v1
+    environment: onprem
+    app.kubernetes.io/name: onprem-system
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: asset-mgmt-celery-beat
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-celery-beat
+        component: scheduler
+        version: v1
+    spec:
+      containers:
+      - name: celery-beat
+        image: {{BACKEND_IMAGE}}
+        command: ['celery', '-A', 'asset_management_system', 'beat', '--loglevel=info', '--schedule=/tmp/celerybeat-schedule']
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "50m"
+        env:
+        - name: ENVIRONMENT
+          value: "onprem"
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+
+        - name: INFRA_PROVIDER
+          value: "onpremise"
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: AUTHENTIK_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_BASE_URL
+        - name: AUTHENTIK_OIDC_APP_SLUG
+          value: "ams"
+        - name: AUTHENTIK_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_CLIENT_ID
+        - name: AUTHENTIK_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_CLIENT_SECRET
+        - name: AUTHENTIK_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_API_TOKEN
+        - name: AUTHENTIK_PUBLIC_URL
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_PUBLIC_URL
+        - name: AUTHENTIK_ADMIN_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: authentik-backend-secret
+              key: AUTHENTIK_ADMIN_CLIENT_ID
+        - name: AUTHENTIK_ADMIN_OIDC_APP_SLUG
+          value: "ams-admin"
+        # See backend-deployment's env above for why these OIDC_* names are needed.
+        - name: OIDC_RP_CLIENT_ID
+          value: "$(AUTHENTIK_CLIENT_ID)"
+        - name: OIDC_RP_CLIENT_SECRET
+          value: "$(AUTHENTIK_CLIENT_SECRET)"
+        - name: OIDC_RP_CLIENT_ID_ADMIN
+          value: "$(AUTHENTIK_ADMIN_CLIENT_ID)"
+        - name: OIDC_OP_JWKS_ENDPOINT
+          value: "$(AUTHENTIK_BASE_URL)/application/o/$(AUTHENTIK_OIDC_APP_SLUG)/jwks/"
+        - name: OIDC_OP_JWKS_ENDPOINT_ADMIN
+          value: "$(AUTHENTIK_BASE_URL)/application/o/$(AUTHENTIK_ADMIN_OIDC_APP_SLUG)/jwks/"
+        - name: OIDC_OP_ISSUER
+          value: "$(AUTHENTIK_PUBLIC_URL)/application/o/$(AUTHENTIK_OIDC_APP_SLUG)/"
+        - name: OIDC_OP_ISSUER_ADMIN
+          value: "$(AUTHENTIK_PUBLIC_URL)/application/o/$(AUTHENTIK_ADMIN_OIDC_APP_SLUG)/"
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        - name: HASHICORP_VAULT_ROLE_ID
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: role-id
+        - name: HASHICORP_VAULT_SECRET_ID
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: secret-id
+        - name: HASHICORP_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: hashicorp-vault-credentials
+              key: vault-url
+        # MQTT (Mosquitto Dynamic Security broker - apps.core.mqtt_security) -
+        # see the backend container's env block above for the full reasoning.
+        - name: MQTT_HOST
+          value: "mosquitto-service"
+        - name: MQTT_PORT
+          value: "1883"
+        - name: MQTT_PUBLIC_HOST
+          value: "{{MQTT_PUBLIC_HOST}}"
+        - name: MQTT_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: username
+              optional: true
+        - name: MQTT_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: password
+              optional: true
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: celery-beat-schedule
+          mountPath: /tmp
+      volumes:
+      - name: celery-beat-schedule
+        emptyDir: {}

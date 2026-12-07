@@ -1,0 +1,3 @@
+"""
+RFID tests package.
+"""

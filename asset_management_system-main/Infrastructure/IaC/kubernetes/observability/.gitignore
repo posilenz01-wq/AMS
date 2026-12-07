@@ -1,0 +1,18 @@
+# ─────────────────────────────────────────────────────────────
+# LOCAL SECRETS — NEVER commit this file to GitLab
+# ─────────────────────────────────────────────────────────────
+scripts/application_observability.sh
+
+# Any locally-generated secret manifests (e.g. htpasswd temp files)
+overlays/*/secrets/*.local.yaml
+*.auth
+auth
+
+# Kustomize build output
+kustomize-build-output/
+
+# Editor and OS artifacts
+*.orig
+*.bak
+.DS_Store
+Thumbs.db

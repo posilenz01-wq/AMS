@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    name: observability
+    purpose: monitoring-logging-tracing
+    # environment label is injected per overlay via kustomization patch

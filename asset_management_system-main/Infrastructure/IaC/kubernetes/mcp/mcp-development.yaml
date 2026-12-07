@@ -1,0 +1,331 @@
+# MCP server (development) - OAuth resource server for AI clients (Auth0).
+# Runs the SAME image as backend-deployment ({{BACKEND_IMAGE}}, substituted by deploy-unified.sh)
+# with a different command, so every backend build/rollout also rolls this out.
+# Env block is copied 1:1 from backend-development.yaml's `backend` container - keep in sync when backend env changes.
+# Public: https://api.dev.gwcassetvision.com:8002/mcp  (ingress-nginx TCP passthrough, see deploy-unified.sh expose_tcp_port;
+# TLS is terminated HERE with the existing dev-backend-tls cert, mounted at /etc/mcp-tls)
+# TODO(follow-up): move MCP from a custom public port to its own sub-domain on 443.
+#   Target: https://mcp.dev.gwcassetvision.com/mcp  (instead of api.dev.gwcassetvision.com:8002).
+#   Why: a custom port is TCP passthrough (routes by port only, no hostname/SNI), so it needs
+#   tcp-services + controller LB port patching, in-pod TLS and an open firewall port. A sub-domain
+#   uses a normal Ingress like frontend/api/docs (nginx terminates TLS via cert-manager).
+#   To do: (1) DNS A record for mcp.dev.gwcassetvision.com -> ingress LB IP; (2) mcp-ingress for that host in
+#   ingress/ingress-development.yaml; (3) drop --ssl-keyfile/--ssl-certfile, mcp-tls mount/volume and
+#   HTTPS probe scheme; listen on plain HTTP; (4) update MCP_RESOURCE_URL / MCP_ALLOWED_HOSTS /
+#   MCP_ALLOWED_ORIGINS and the Auth0 API identifier (no port); (5) remove the MCP_PUBLIC_PORT
+#   step in deploy-unified.sh and the stale tcp-services key / LB port.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-deployment
+  namespace: development
+  labels:
+    app: asset-mgmt-mcp
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: asset-mgmt-mcp
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-mcp
+    spec:
+      # No migration / celery-wait initContainers: backend-deployment owns migrations.
+      containers:
+      - name: mcp
+        image: {{BACKEND_IMAGE}}
+        ports:
+        - containerPort: 8002
+        command: ["uvicorn"]
+        args: ["mcp_server_asgi:application", "--host", "0.0.0.0", "--port", "8002", "--ssl-keyfile", "/etc/mcp-tls/tls.key", "--ssl-certfile", "/etc/mcp-tls/tls.crt"]
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+        # /health is the MCP liveness route (public, no DB/Auth0 call - see apps/mcp_server/server.py)
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8002
+            scheme: HTTPS
+            httpHeaders:
+            - name: Host
+              value: localhost
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 30
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8002
+            scheme: HTTPS
+            httpHeaders:
+            - name: Host
+              value: localhost
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8002
+            scheme: HTTPS
+            httpHeaders:
+            - name: Host
+              value: localhost
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+        env:
+        - name: CORS_ALLOWED_ORIGINS
+          value: "https://dev.gwcassetvision.com,https://admin.dev.gwcassetvision.com"
+        - name: CSRF_TRUSTED_ORIGINS
+          value: "https://dev.gwcassetvision.com,https://admin.dev.gwcassetvision.com"
+        # Logging Configuration for Request Tracking
+        - name: REQUEST_LOG_LEVEL
+          value: "INFO"
+        - name: DJANGO_LOG_LEVEL
+          value: "INFO"
+        - name: APP_LOG_LEVEL
+          value: "INFO"
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: url
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        - name: ALLOWED_HOSTS
+          value: "*"
+        # Auth0 settings - from Kubernetes Secrets
+        - name: AUTH0_DOMAIN
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_DOMAIN
+        - name: AUTH0_API_IDENTIFIER
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_API_IDENTIFIER
+        - name: AUTH0_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_ID
+        - name: AUTH0_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_SECRET
+        - name: AUTH0_MANAGEMENT_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_ID
+        - name: AUTH0_MANAGEMENT_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_SECRET
+        # MQTT (Mosquitto Dynamic Security broker - apps.core.mqtt_security).
+        # MQTT_ADMIN_USERNAME/PASSWORD are the dynsec ADMIN account (creates/
+        # revokes reader and consumer credentials) - a different, more
+        # privileged identity than rfid-middleware's MQTT_USERNAME/PASSWORD
+        # (see rfid-middleware-development.yaml), never combine the two
+        # secrets. MQTT_PUBLIC_HOST (shown to physical reader devices) is set
+        # to the externally-reachable dev broker hostname, distinct from
+        # MQTT_HOST ("mosquitto-service", in-cluster DNS only).
+        - name: MQTT_HOST
+          value: "mosquitto-service"
+        - name: MQTT_PORT
+          value: "1883"
+        - name: MQTT_PUBLIC_HOST
+          value: "mqtt.dev.gwcassetvision.com"
+        - name: MQTT_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: username
+        - name: MQTT_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: password
+        # Admin user settings
+        - name: ADMIN_EMAIL
+          value: "admin@example.com"
+        - name: ADMIN_FIRST_NAME
+          value: "Admin"
+        - name: ADMIN_LAST_NAME
+          value: "User"
+        - name: ADMIN_PASSWORD
+          value: "admin@123"
+        # File upload settings
+        - name: MAX_UPLOAD_SIZE
+          value: "10"
+        # Azure Tenant Provisioning Configuration
+        - name: ENVIRONMENT
+          value: "development"
+        - name: INFRA_PROVIDER
+          value: "azure"
+        - name: FRONTEND_BASE_URL
+          value: "{{FRONTEND_BASE_URL}}"
+        - name: ADMIN_FRONTEND_URL
+          value: "{{ADMIN_FRONTEND_URL}}"
+        # Azure credentials from secrets (to be configured)
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        # ---- MCP-specific (apps/mcp_server; read in settings/base.py) ----
+        # MCP_RESOURCE_URL is the public MCP endpoint AND the Auth0 API identifier (token aud).
+        # It must be a dedicated Auth0 API - not AUTH0_API_IDENTIFIER.
+        - name: MCP_RESOURCE_URL
+          value: "https://api.dev.gwcassetvision.com:8002/mcp"
+        # No MCP_REQUIRED_SCOPES: no OAuth scope is required. Access is decided by the user's internal
+        # AMS permissions (tools run through the REST views).
+        # DNS-rebinding protection: Host header allow-list (public host + in-cluster probe host).
+        - name: MCP_ALLOWED_HOSTS
+          value: "api.dev.gwcassetvision.com:8002,localhost:*"
+        - name: MCP_ALLOWED_ORIGINS
+          value: "https://api.dev.gwcassetvision.com:8002"
+        - name: MCP_ENABLE_ASSET_TOOLS
+          value: "true"
+        - name: MCP_RATE_LIMIT_PER_MINUTE
+          value: "60"
+        - name: MCP_MASK_IDS
+          value: "true"
+        volumeMounts:
+        - name: mcp-tls
+          mountPath: /etc/mcp-tls
+          readOnly: true
+        - name: static-files
+          mountPath: /app/staticfiles
+        - name: media-files
+          mountPath: /app/mediafiles
+        - name: logs
+          mountPath: /app/logs
+        - name: auth0-secrets-store
+          mountPath: "/mnt/secrets-store/auth0"
+          readOnly: true
+        - name: azure-tenant-provisioning-secrets-store
+          mountPath: "/mnt/secrets-store/azure-tenant-provisioning"
+          readOnly: true
+      volumes:
+      - name: mcp-tls
+        secret:
+          secretName: dev-backend-tls
+      - name: static-files
+        emptyDir: {}
+      - name: media-files
+        emptyDir: {}
+      - name: logs
+        emptyDir: {}
+      - name: auth0-secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "azure-auth0-secrets"
+      - name: azure-tenant-provisioning-secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "azure-tenant-provisioning-secrets"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-service
+  namespace: development
+  labels:
+    app: asset-mgmt-mcp
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8002
+    targetPort: 8002
+    protocol: TCP
+    name: http
+  selector:
+    app: asset-mgmt-mcp

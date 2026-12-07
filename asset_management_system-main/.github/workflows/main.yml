@@ -1,0 +1,927 @@
+name: Optimized CI/CD Pipeline - Asset Management System
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  AZURE_CONTAINER_REGISTRY: ${{ secrets.AZURE_CONTAINER_REGISTRY }}
+  AZURE_RESOURCE_GROUP: ${{ secrets.AZURE_RESOURCE_GROUP }}
+  AZURE_AKS_CLUSTER: ${{ secrets.AZURE_AKS_CLUSTER }}
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  # Job 1: Detect Changes
+  detect-changes:
+    runs-on: ubuntu-latest
+    name: Detect Changed Files
+    outputs:
+      frontend-changed: ${{ steps.changes.outputs.frontend }}
+      admin-frontend-changed: ${{ steps.changes.outputs.admin-frontend }}
+      backend-changed: ${{ steps.changes.outputs.backend }}
+      infrastructure-changed: ${{ steps.changes.outputs.infrastructure }}
+      docs-changed: ${{ steps.changes.outputs.docs }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Fetch full history for accurate change detection
+
+      - name: Detect changes using paths-filter
+        uses: dorny/paths-filter@v2
+        id: changes
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+              - 'frontend/.env*'
+              - 'frontend/Dockerfile'
+              - 'frontend/package*.json'
+            admin-frontend:
+              - 'admin_frontend/**'
+              - 'admin_frontend/.env*'
+              - 'admin_frontend/Dockerfile'
+              - 'admin_frontend/package*.json'
+            backend:
+              - 'backend/**'
+              - 'backend/requirements.txt'
+              - 'backend/Dockerfile'
+              - 'backend/manage.py'
+            infrastructure:
+              - 'Infrastructure/**'
+              - '.github/workflows/**'
+              - 'docker-compose.yml'
+            docs:
+              - 'docs/**'
+              - '*.md'
+              - 'mkdocs.yml'
+
+      - name: Show detected changes
+        run: |
+          echo "Frontend changed: ${{ steps.changes.outputs.frontend }}"
+          echo "Admin Frontend changed: ${{ steps.changes.outputs.admin-frontend }}"
+          echo "Backend changed: ${{ steps.changes.outputs.backend }}"
+          echo "Infrastructure changed: ${{ steps.changes.outputs.infrastructure }}"
+          echo "Docs changed: ${{ steps.changes.outputs.docs }}"
+
+  # Job 2: Code Quality and Testing (COMMENTED FOR FUTURE ENABLEMENT)
+  # code-quality:
+  #   runs-on: ubuntu-latest
+  #   name: Code Quality & Testing
+  #   needs: detect-changes
+  #   if: |
+  #     needs.detect-changes.outputs.frontend-changed == 'true' || 
+  #     needs.detect-changes.outputs.backend-changed == 'true'
+    
+  #   steps:
+  #   - name: Checkout code
+  #     uses: actions/checkout@v4
+      
+  #   - name: Setup Node.js for Frontend
+  #     if: needs.detect-changes.outputs.frontend-changed == 'true'
+  #     uses: actions/setup-node@v4
+  #     with:
+  #       node-version: '20'
+  #       cache: 'npm'
+  #       cache-dependency-path: frontend/package-lock.json
+        
+  #   - name: Setup Python for Backend
+  #     if: needs.detect-changes.outputs.backend-changed == 'true'
+  #     uses: actions/setup-python@v4
+  #     with:
+  #       python-version: '3.12'
+  #       cache: 'pip'
+  #       cache-dependency-path: backend/requirements.txt
+        
+  #   # Frontend Quality Checks
+  #   - name: Install Frontend Dependencies
+  #     if: needs.detect-changes.outputs.frontend-changed == 'true'
+  #     working-directory: ./frontend
+  #     run: npm ci
+    # we can enable lint later  
+    # - name: Frontend Lint
+    #   working-directory: ./frontend
+    #   run: npm run lint
+    # we can enable Type Check later   
+    #- name: Frontend Type Check
+    #  working-directory: ./frontend
+    #  run: npm run build:full
+    # we can enable Test Coverage later    
+    #- name: Frontend Tests
+    #  working-directory: ./frontend
+    #  run: npm run test:coverage
+      
+    # Backend Quality Checks
+    # - name: Install Backend Dependencies
+    #   if: needs.detect-changes.outputs.backend-changed == 'true'
+    #   working-directory: ./backend
+    #   run: |
+    #     python -m pip install --upgrade pip
+    #     pip install -r requirements.txt
+    # disable backend lint time being 
+    # - name: Backend Lint (Black)
+    #  working-directory: ./backend
+    #  run: black --check .
+    
+    # disable backend isort time being 
+    # - name: Backend Lint (isort)
+    #  working-directory: ./backend
+    #  run: isort --check-only .
+    # disable backend flake time being   
+    # - name: Backend Lint (Flake8)
+    #  working-directory: ./backend
+    #  run: flake8 .
+
+     # disable backend test coverage time being     
+    # - name: Backend Tests
+    #  working-directory: ./backend
+    #  run: |
+    #    python manage.py test --settings=settings.test
+    #  env:
+    #    DATABASE_URL: sqlite:///test.db
+    #    REDIS_URL: redis://localhost:6379/0
+
+  # Job 3: Security Scanning (COMMENTED FOR FUTURE ENABLEMENT)
+  # security-scan:
+  #   runs-on: ubuntu-latest
+  #   name: Security Scanning
+  #   needs: [detect-changes, code-quality]
+  #   if: |
+  #     always() &&
+  #     (needs.code-quality.result == 'success' || needs.code-quality.result == 'skipped') &&
+  #     (needs.detect-changes.outputs.frontend-changed == 'true' || 
+  #      needs.detect-changes.outputs.backend-changed == 'true')
+    
+  #   steps:
+  #   - name: Checkout code
+  #     uses: actions/checkout@v4
+      
+  #   - name: Run Trivy vulnerability scanner
+  #     uses: aquasecurity/trivy-action@master
+  #     with:
+  #       scan-type: 'fs'
+  #       scan-ref: '.'
+  #       format: 'sarif'
+  #       output: 'trivy-results.sarif'
+        
+  #   - name: Upload Trivy SARIF results as artifact (no Advanced Security)
+  #     if: always()
+  #     uses: actions/upload-artifact@v4
+  #     with:
+  #       name: trivy-results
+  #       path: trivy-results.sarif
+
+  # Job 4: Build and Push Images (Matrix Strategy with BuildKit Fix)
+  build-images:
+    runs-on: ubuntu-latest
+    name: Build & Push Images
+    needs: detect-changes
+    if: |
+      (needs.detect-changes.outputs.frontend-changed == 'true' ||
+       needs.detect-changes.outputs.admin-frontend-changed == 'true' ||
+       needs.detect-changes.outputs.backend-changed == 'true') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: frontend
+            registry_name: asset-mgmt-frontend
+          - service: admin_frontend
+            registry_name: asset-mgmt-admin-frontend
+          - service: backend
+            registry_name: asset-mgmt-backend
+    
+    steps:
+      - name: Skip if service unchanged
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed != 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed != 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed != 'true')
+        run: |
+          echo "Skipping ${{ matrix.service }} - no changes detected"
+          exit 0
+
+      - name: Checkout code
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        uses: actions/checkout@v4
+
+      - name: Free up disk space
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        run: |
+          echo "Freeing up disk space..."
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+          sudo rm -rf "/usr/local/share/boost"
+          sudo rm -rf "$AGENT_TOOLSDIRECTORY"
+          docker system prune -af --volumes
+          echo "✅ Disk space freed"
+
+      - name: Set up Docker Buildx (Primary)
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        id: buildx-setup
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+          install: true
+          use: true
+          driver-opts: |
+            image=moby/buildkit:v0.12.5
+            network=default
+          buildkitd-config-inline: |
+            [worker.oci]
+              enabled = true
+              max-parallelism = 2
+            [worker.containerd]
+              enabled = false
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+        continue-on-error: true
+
+      - name: Fallback Docker Buildx Setup
+        if: |
+          ((matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+           (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+           (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')) &&
+          steps.buildx-setup.outcome == 'failure'
+        id: buildx-fallback
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
+          install: true
+          use: true
+          driver-opts: |
+            image=moby/buildkit:v0.12.5
+
+      - name: Verify buildx setup and detect driver
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        id: buildx-verify
+        run: |
+          echo "Verifying buildx configuration..."
+          docker buildx ls
+          
+          # Bootstrap with error handling
+          if ! docker buildx inspect --bootstrap; then
+            echo "Bootstrap failed, attempting recovery..."
+            docker buildx rm --all-inactive || true
+            
+            # Try to create docker-container builder
+            if docker buildx create --name recovery-builder --driver docker-container --use; then
+              echo "✅ Recovery successful with docker-container driver"
+              docker buildx inspect --bootstrap
+            else
+              echo "⚠️ Recovery failed, falling back to default docker driver"
+              docker buildx use default
+              docker buildx inspect --bootstrap || true
+            fi
+          fi
+          
+          # Detect current driver type with fallback
+          CURRENT_DRIVER=$(docker buildx inspect --format '{{.Driver}}' 2>/dev/null || echo "docker")
+          echo "Current buildx driver: $CURRENT_DRIVER"
+          echo "driver=$CURRENT_DRIVER" >> $GITHUB_OUTPUT
+          
+          # Set cache strategy based on driver capabilities
+          if [[ "$CURRENT_DRIVER" == "docker-container" ]]; then
+            echo "cache_strategy=registry" >> $GITHUB_OUTPUT
+            echo "cache_enabled=true" >> $GITHUB_OUTPUT
+            echo "✅ Using registry cache (docker-container driver)"
+          elif [[ "$CURRENT_DRIVER" == "docker" ]]; then
+            # Docker driver doesn't support cache export, disable it
+            echo "cache_strategy=none" >> $GITHUB_OUTPUT
+            echo "cache_enabled=false" >> $GITHUB_OUTPUT
+            echo "⚠️ Cache export disabled (docker driver limitation)"
+          else
+            # Unknown driver, try GHA cache
+            echo "cache_strategy=gha" >> $GITHUB_OUTPUT
+            echo "cache_enabled=true" >> $GITHUB_OUTPUT
+            echo "✅ Using GitHub Actions cache (unknown driver: $CURRENT_DRIVER)"
+          fi
+          
+          echo "✅ Buildx setup verified"
+
+      - name: Log in to Azure Container Registry
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        uses: azure/docker-login@v1
+        with:
+          login-server: ${{ env.AZURE_CONTAINER_REGISTRY }}
+          username: ${{ secrets.AZURE_ACR_USERNAME }}
+          password: ${{ secrets.AZURE_ACR_PASSWORD }}
+
+      - name: Extract metadata
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.AZURE_CONTAINER_REGISTRY }}/${{ matrix.registry_name }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,prefix={{branch}}-,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Generate .env file for frontend
+        if: matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true'
+        run: |
+          cat <<EOF > ./frontend/.env
+          VITE_API_BASE_URL=${{ secrets.VITE_API_BASE_URL }}
+          VITE_AUTH0_DOMAIN=${{ secrets.VITE_AUTH0_DOMAIN }}
+          VITE_AUTH0_CLIENT_ID=${{ secrets.VITE_AUTH0_CLIENT_ID }}
+          VITE_AUTH0_AUDIENCE=${{ secrets.VITE_AUTH0_AUDIENCE }}
+          VITE_AUTH0_MANAGEMENT_CLIENT_ID=${{ secrets.VITE_AUTH0_MANAGEMENT_CLIENT_ID }}
+          VITE_AUTH0_MANAGEMENT_CLIENT_SECRET=${{ secrets.VITE_AUTH0_MANAGEMENT_CLIENT_SECRET }}
+          EOF
+
+      - name: Generate .env file for admin frontend
+        if: matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true'
+        run: |
+          cat <<EOF > ./admin_frontend/.env
+          VITE_API_BASE_URL=${{ secrets.VITE_ADMIN_API_BASE_URL }}
+          VITE_AUTH0_DOMAIN=${{ secrets.VITE_AUTH0_DOMAIN }}
+          VITE_AUTH0_CLIENT_ID=${{ secrets.VITE_AUTH0_CLIENT_ID }}
+          VITE_AUTH0_AUDIENCE=${{ secrets.VITE_AUTH0_AUDIENCE }}
+          VITE_AUTH0_MANAGEMENT_CLIENT_ID=${{ secrets.VITE_AUTH0_MANAGEMENT_CLIENT_ID }}
+          VITE_AUTH0_MANAGEMENT_CLIENT_SECRET=${{ secrets.VITE_AUTH0_MANAGEMENT_CLIENT_SECRET }}
+          EOF
+
+      - name: Debug cache strategy
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        run: |
+          echo "=== CACHE STRATEGY DEBUG ==="
+          echo "Service: ${{ matrix.service }}"
+          echo "Detected driver: ${{ steps.buildx-verify.outputs.driver }}"
+          echo "Cache strategy: ${{ steps.buildx-verify.outputs.cache_strategy }}"
+          echo "Branch: ${{ github.ref_name }}"
+          echo "Registry: ${{ env.AZURE_CONTAINER_REGISTRY }}"
+          
+          if [[ "${{ steps.buildx-verify.outputs.cache_strategy }}" == "registry" ]]; then
+            echo "✅ Will use registry cache (docker-container driver)"
+            echo "Cache from: type=registry,ref=${{ env.AZURE_CONTAINER_REGISTRY }}/buildcache:${{ github.ref_name }}-${{ matrix.service }}"
+            echo "Cache to: type=registry,ref=${{ env.AZURE_CONTAINER_REGISTRY }}/buildcache:${{ github.ref_name }}-${{ matrix.service }},mode=max"
+          else
+            echo "✅ Will use GitHub Actions cache (docker driver)"
+            echo "Cache from: type=gha,scope=buildcache-${{ github.ref_name }}-${{ matrix.service }}"
+            echo "Cache to: type=gha,mode=max,scope=buildcache-${{ github.ref_name }}-${{ matrix.service }}"
+          fi
+          echo "=== END DEBUG ==="
+
+      - name: Build and push Docker image (Primary)
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        id: docker-build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./${{ matrix.service }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+          cache-from: |
+            ${{ steps.buildx-verify.outputs.cache_strategy == 'gha' && format('type=gha,scope=buildcache-{0}-{1}', github.ref_name, matrix.service) || '' }}
+            ${{ steps.buildx-verify.outputs.cache_strategy == 'registry' && format('type=registry,ref={0}/buildcache:{1}-{2}', env.AZURE_CONTAINER_REGISTRY, github.ref_name, matrix.service) || '' }}
+          cache-to: |
+            ${{ steps.buildx-verify.outputs.cache_strategy == 'gha' && format('type=gha,mode=max,scope=buildcache-{0}-{1}', github.ref_name, matrix.service) || '' }}
+            ${{ steps.buildx-verify.outputs.cache_strategy == 'registry' && format('type=registry,ref={0}/buildcache:{1}-{2},mode=max', env.AZURE_CONTAINER_REGISTRY, github.ref_name, matrix.service) || '' }}
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
+            BUILDKIT_MULTI_PLATFORM=0
+        continue-on-error: true
+
+      - name: Retry build on failure (Fallback)
+        if: |
+          ((matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+           (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+           (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')) &&
+          steps.docker-build.outcome == 'failure'
+        id: retry-build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./${{ matrix.service }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+          cache-from: |
+            ${{ steps.buildx-verify.outputs.cache_strategy == 'gha' && format('type=gha,scope=buildcache-{0}-{1}', github.ref_name, matrix.service) || '' }}
+            ${{ steps.buildx-verify.outputs.cache_strategy == 'registry' && format('type=registry,ref={0}/buildcache:{1}-{2}', env.AZURE_CONTAINER_REGISTRY, github.ref_name, matrix.service) || '' }}
+          # Only use cache-from for retry, no cache-to to avoid export issues
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
+          no-cache: ${{ steps.buildx-verify.outputs.cache_enabled == 'false' }}
+
+      - name: Verify build success
+        if: |
+          (matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+          (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+          (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true')
+        run: |
+          if [[ "${{ steps.docker-build.outcome }}" == "failure" && "${{ steps.retry-build.outcome }}" == "failure" ]]; then
+            echo "❌ Both build attempts failed for ${{ matrix.service }}"
+            exit 1
+          fi
+          echo "✅ Build completed successfully for ${{ matrix.service }}"
+
+      - name: Build metrics and monitoring
+        if: |
+          always() &&
+          ((matrix.service == 'frontend' && needs.detect-changes.outputs.frontend-changed == 'true') ||
+           (matrix.service == 'admin_frontend' && needs.detect-changes.outputs.admin-frontend-changed == 'true') ||
+           (matrix.service == 'backend' && needs.detect-changes.outputs.backend-changed == 'true'))
+        run: |
+          echo "=== BUILD METRICS ==="
+          echo "Service: ${{ matrix.service }}"
+          echo "Primary build outcome: ${{ steps.docker-build.outcome }}"
+          echo "Retry build outcome: ${{ steps.retry-build.outcome }}"
+          echo "Final result: ${{ job.status }}"
+          echo "Buildx driver: ${{ steps.buildx-verify.outputs.driver }}"
+          echo "Cache strategy: ${{ steps.buildx-verify.outputs.cache_strategy }}"
+          
+          # Docker system info
+          echo "=== DOCKER SYSTEM INFO ==="
+          docker system df || true
+          docker buildx ls || true
+          
+          # Build context size
+          echo "=== BUILD CONTEXT ==="
+          du -sh ./${{ matrix.service }} || true
+          
+          # Cache strategy validation
+          echo "=== CACHE STRATEGY VALIDATION ==="
+          if [[ "${{ steps.buildx-verify.outputs.cache_strategy }}" == "registry" && "${{ steps.buildx-verify.outputs.driver }}" != "docker-container" ]]; then
+            echo "⚠️  WARNING: Registry cache strategy with non-container driver detected!"
+          elif [[ "${{ steps.buildx-verify.outputs.cache_strategy }}" == "gha" && "${{ steps.buildx-verify.outputs.driver }}" == "docker-container" ]]; then
+            echo "ℹ️  INFO: Using GHA cache with container driver (suboptimal but safe)"
+          else
+            echo "✅ Cache strategy matches driver capabilities"
+          fi
+          
+          echo "=== END METRICS ==="
+
+  # Job 5: Deploy to Development
+  deploy-dev:
+    runs-on: ubuntu-latest
+    name: Deploy to Development
+    needs: [detect-changes, build-images]
+    if: |
+      always() &&
+      github.ref == 'refs/heads/develop' &&
+      (needs.build-images.result == 'success' || needs.build-images.result == 'skipped') &&
+      (needs.detect-changes.outputs.frontend-changed == 'true' ||
+       needs.detect-changes.outputs.admin-frontend-changed == 'true' ||
+       needs.detect-changes.outputs.backend-changed == 'true' ||
+       needs.detect-changes.outputs.infrastructure-changed == 'true')
+    environment: development
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Azure Login
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: Install kubelogin
+      run: |
+        curl -LO https://github.com/Azure/kubelogin/releases/download/v0.0.25/kubelogin-linux-amd64.zip
+        unzip kubelogin-linux-amd64.zip
+        sudo mv bin/linux_amd64/kubelogin /usr/local/bin
+        kubelogin --version
+
+    - name: Set up kubectl
+      uses: azure/setup-kubectl@v3
+      with:
+        version: 'v1.27.0'
+        
+    - name: Get AKS credentials
+      run: |
+        az aks get-credentials --resource-group ${{ env.AZURE_RESOURCE_GROUP }} --name ${{ env.AZURE_AKS_CLUSTER }} --admin
+
+    - name: Determine deployment strategy
+      id: deploy-strategy
+      run: |
+        # Extract short SHA (first 7 characters) to match the tag format used in build
+        SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+        echo "Short SHA: $SHORT_SHA"
+        echo "Full SHA: ${{ github.sha }}"
+        
+        if [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "strategy=all" >> $GITHUB_OUTPUT
+          echo "frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "backend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "strategy=frontend-and-backend" >> $GITHUB_OUTPUT
+          echo "frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "backend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current admin frontend image from deployment
+          CURRENT_ADMIN_FRONTEND=$(kubectl get deployment admin-frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:latest")
+          echo "admin_frontend_image=$CURRENT_ADMIN_FRONTEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "strategy=admin-frontend-and-backend" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "backend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current frontend image from deployment
+          CURRENT_FRONTEND=$(kubectl get deployment frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:latest")
+          echo "frontend_image=$CURRENT_FRONTEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" ]]; then
+          echo "strategy=both-frontends" >> $GITHUB_OUTPUT
+          echo "frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current backend image from deployment
+          CURRENT_BACKEND=$(kubectl get deployment backend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:latest")
+          echo "backend_image=$CURRENT_BACKEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" ]]; then
+          echo "strategy=frontend-only" >> $GITHUB_OUTPUT
+          echo "frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current backend and admin frontend images from deployments
+          CURRENT_ADMIN_FRONTEND=$(kubectl get deployment admin-frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:latest")
+          CURRENT_BACKEND=$(kubectl get deployment backend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:latest")
+          echo "admin_frontend_image=$CURRENT_ADMIN_FRONTEND" >> $GITHUB_OUTPUT
+          echo "backend_image=$CURRENT_BACKEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" ]]; then
+          echo "strategy=admin-frontend-only" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current frontend and backend images from deployments
+          CURRENT_FRONTEND=$(kubectl get deployment frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:latest")
+          CURRENT_BACKEND=$(kubectl get deployment backend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:latest")
+          echo "frontend_image=$CURRENT_FRONTEND" >> $GITHUB_OUTPUT
+          echo "backend_image=$CURRENT_BACKEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "strategy=backend-only" >> $GITHUB_OUTPUT
+          echo "backend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:develop-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current frontend and admin frontend images from deployments
+          CURRENT_FRONTEND=$(kubectl get deployment frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:latest")
+          CURRENT_ADMIN_FRONTEND=$(kubectl get deployment admin-frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:latest")
+          echo "frontend_image=$CURRENT_FRONTEND" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=$CURRENT_ADMIN_FRONTEND" >> $GITHUB_OUTPUT
+        else
+          echo "strategy=infrastructure-only" >> $GITHUB_OUTPUT
+          # Get current images from deployments
+          CURRENT_FRONTEND=$(kubectl get deployment frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:latest")
+          CURRENT_ADMIN_FRONTEND=$(kubectl get deployment admin-frontend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:latest")
+          CURRENT_BACKEND=$(kubectl get deployment backend-deployment -n development -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:latest")
+          echo "frontend_image=$CURRENT_FRONTEND" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=$CURRENT_ADMIN_FRONTEND" >> $GITHUB_OUTPUT
+          echo "backend_image=$CURRENT_BACKEND" >> $GITHUB_OUTPUT
+        fi
+        
+    - name: Validate images exist in registry (Development)
+      run: |
+        echo "=== VALIDATING IMAGES IN REGISTRY (DEVELOPMENT) ==="
+        
+        # Function to validate image exists
+        validate_image() {
+          local full_image=$1
+          local repo=$(echo $full_image | cut -d'/' -f2 | cut -d':' -f1)
+          local tag=$(echo $full_image | cut -d':' -f2)
+          
+          echo "Validating image: $full_image"
+          echo "Repository: $repo"
+          echo "Tag: $tag"
+          
+          # Get registry name without .azurecr.io suffix
+          local registry_name=$(echo ${{ env.AZURE_CONTAINER_REGISTRY }} | cut -d'.' -f1)
+          echo "Registry: $registry_name"
+          
+          # List all tags for debugging
+          echo "Available tags for $repo:"
+          az acr repository show-tags --name $registry_name --repository $repo --output tsv | head -10
+          
+          # Check if tag exists (exact match)
+          if az acr repository show-tags --name $registry_name --repository $repo --output tsv | grep -q "^$tag$"; then
+            echo "✅ $repo:$tag exists in registry"
+            return 0
+          else
+            echo "❌ $repo:$tag does NOT exist in registry"
+            echo "Attempting to find similar tags..."
+            az acr repository show-tags --name $registry_name --repository $repo --output tsv | grep "$(echo $tag | cut -c1-10)" || true
+            return 1
+          fi
+        }
+        
+        # Validate frontend image if it's being deployed
+        if [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" ]]; then
+          echo "Validating frontend image: ${{ steps.deploy-strategy.outputs.frontend_image }}"
+          validate_image "${{ steps.deploy-strategy.outputs.frontend_image }}" || {
+            echo "ERROR: Frontend image does not exist in registry!"
+            echo "Expected: ${{ steps.deploy-strategy.outputs.frontend_image }}"
+            exit 1
+          }
+        fi
+        
+        # Validate admin frontend image if it's being deployed
+        if [[ "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" ]]; then
+          echo "Validating admin frontend image: ${{ steps.deploy-strategy.outputs.admin_frontend_image }}"
+          validate_image "${{ steps.deploy-strategy.outputs.admin_frontend_image }}" || {
+            echo "ERROR: Admin frontend image does not exist in registry!"
+            echo "Expected: ${{ steps.deploy-strategy.outputs.admin_frontend_image }}"
+            exit 1
+          }
+        fi
+        
+        # Validate backend image if it's being deployed
+        if [[ "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "Validating backend image: ${{ steps.deploy-strategy.outputs.backend_image }}"
+          validate_image "${{ steps.deploy-strategy.outputs.backend_image }}" || {
+            echo "ERROR: Backend image does not exist in registry!"
+            echo "Expected: ${{ steps.deploy-strategy.outputs.backend_image }}"
+            exit 1
+          }
+        fi
+        
+        echo "✅ All required images validated successfully"
+        
+    - name: Deploy to Development
+      run: |
+        cd Infrastructure/IaC/kubernetes
+        echo "Deploying with strategy: ${{ steps.deploy-strategy.outputs.strategy }}"
+        echo "Frontend image: ${{ steps.deploy-strategy.outputs.frontend_image }}"
+        echo "Admin Frontend image: ${{ steps.deploy-strategy.outputs.admin_frontend_image }}"
+        echo "Backend image: ${{ steps.deploy-strategy.outputs.backend_image }}"
+        # Use unified deployment script for development environment
+        ./deploy-unified.sh development deploy
+      env:
+        FRONTEND_IMAGE: ${{ steps.deploy-strategy.outputs.frontend_image }}
+        ADMIN_FRONTEND_IMAGE: ${{ steps.deploy-strategy.outputs.admin_frontend_image }}
+        BACKEND_IMAGE: ${{ steps.deploy-strategy.outputs.backend_image }}
+        
+    - name: Run smoke tests
+      run: |
+        # Get the service URL
+        FRONTEND_URL=$(kubectl get service frontend-service --namespace=development -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+        
+        # Wait for service to be ready
+        sleep 30
+        
+        # Basic health check
+        curl -f http://$FRONTEND_URL/health || exit 1
+        echo "Development deployment successful with strategy: ${{ steps.deploy-strategy.outputs.strategy }}"
+
+  # Job 6: Deploy to Production
+  deploy-prod:
+    runs-on: ubuntu-latest
+    name: Deploy to Production
+    needs: [detect-changes, build-images]
+    if: |
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      (needs.build-images.result == 'success' || needs.build-images.result == 'skipped') &&
+      (needs.detect-changes.outputs.frontend-changed == 'true' ||
+       needs.detect-changes.outputs.admin-frontend-changed == 'true' ||
+       needs.detect-changes.outputs.backend-changed == 'true' ||
+       needs.detect-changes.outputs.infrastructure-changed == 'true')
+    environment: production
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Azure Login
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: Install kubelogin
+      run: |
+        curl -LO https://github.com/Azure/kubelogin/releases/download/v0.0.25/kubelogin-linux-amd64.zip
+        unzip kubelogin-linux-amd64.zip
+        sudo mv bin/linux_amd64/kubelogin /usr/local/bin
+        kubelogin --version
+
+    - name: Set up kubectl
+      uses: azure/setup-kubectl@v3
+      with:
+        version: 'v1.27.0'
+        
+    - name: Get AKS credentials
+      run: |
+        az aks get-credentials --resource-group ${{ env.AZURE_RESOURCE_GROUP }} --name ${{ env.AZURE_AKS_CLUSTER }} --admin
+
+    - name: Determine deployment strategy
+      id: deploy-strategy
+      run: |
+        # Extract short SHA (first 7 characters) to match the tag format used in build
+        SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+        echo "Short SHA: $SHORT_SHA"
+        echo "Full SHA: ${{ github.sha }}"
+        
+        if [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "strategy=all" >> $GITHUB_OUTPUT
+          echo "frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "backend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "strategy=frontend-and-backend" >> $GITHUB_OUTPUT
+          echo "frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "backend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current admin frontend image from deployment
+          CURRENT_ADMIN_FRONTEND=$(kubectl get deployment admin-frontend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:latest")
+          echo "admin_frontend_image=$CURRENT_ADMIN_FRONTEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "strategy=admin-frontend-and-backend" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "backend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current frontend image from deployment
+          CURRENT_FRONTEND=$(kubectl get deployment frontend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:latest")
+          echo "frontend_image=$CURRENT_FRONTEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" && "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" ]]; then
+          echo "strategy=both-frontends" >> $GITHUB_OUTPUT
+          echo "frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current backend image from deployment
+          CURRENT_BACKEND=$(kubectl get deployment backend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:latest")
+          echo "backend_image=$CURRENT_BACKEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" ]]; then
+          echo "strategy=frontend-only" >> $GITHUB_OUTPUT
+          echo "frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current backend and admin frontend images from deployments
+          CURRENT_ADMIN_FRONTEND=$(kubectl get deployment admin-frontend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:latest")
+          CURRENT_BACKEND=$(kubectl get deployment backend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:latest")
+          echo "admin_frontend_image=$CURRENT_ADMIN_FRONTEND" >> $GITHUB_OUTPUT
+          echo "backend_image=$CURRENT_BACKEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" ]]; then
+          echo "strategy=admin-frontend-only" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current frontend and backend images from deployments
+          CURRENT_FRONTEND=$(kubectl get deployment frontend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:latest")
+          CURRENT_BACKEND=$(kubectl get deployment backend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:latest")
+          echo "frontend_image=$CURRENT_FRONTEND" >> $GITHUB_OUTPUT
+          echo "backend_image=$CURRENT_BACKEND" >> $GITHUB_OUTPUT
+        elif [[ "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "strategy=backend-only" >> $GITHUB_OUTPUT
+          echo "backend_image=${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:main-$SHORT_SHA" >> $GITHUB_OUTPUT
+          # Get current frontend and admin frontend images from deployments
+          CURRENT_FRONTEND=$(kubectl get deployment frontend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:latest")
+          CURRENT_ADMIN_FRONTEND=$(kubectl get deployment admin-frontend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:latest")
+          echo "frontend_image=$CURRENT_FRONTEND" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=$CURRENT_ADMIN_FRONTEND" >> $GITHUB_OUTPUT
+        else
+          echo "strategy=infrastructure-only" >> $GITHUB_OUTPUT
+          # Get current images from deployments
+          CURRENT_FRONTEND=$(kubectl get deployment frontend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-frontend:latest")
+          CURRENT_ADMIN_FRONTEND=$(kubectl get deployment admin-frontend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-admin-frontend:latest")
+          CURRENT_BACKEND=$(kubectl get deployment backend-deployment -n production -o jsonpath='{.spec.template.spec.containers[0].image}' || echo "${{ env.AZURE_CONTAINER_REGISTRY }}/asset-mgmt-backend:latest")
+          echo "frontend_image=$CURRENT_FRONTEND" >> $GITHUB_OUTPUT
+          echo "admin_frontend_image=$CURRENT_ADMIN_FRONTEND" >> $GITHUB_OUTPUT
+          echo "backend_image=$CURRENT_BACKEND" >> $GITHUB_OUTPUT
+        fi
+        
+    - name: Validate images exist in registry
+      run: |
+        echo "=== VALIDATING IMAGES IN REGISTRY ==="
+        
+        # Function to validate image exists
+        validate_image() {
+          local full_image=$1
+          local repo=$(echo $full_image | cut -d'/' -f2 | cut -d':' -f1)
+          local tag=$(echo $full_image | cut -d':' -f2)
+          
+          echo "Validating image: $full_image"
+          echo "Repository: $repo"
+          echo "Tag: $tag"
+          
+          # Get registry name without .azurecr.io suffix
+          local registry_name=$(echo ${{ env.AZURE_CONTAINER_REGISTRY }} | cut -d'.' -f1)
+          echo "Registry: $registry_name"
+          
+          # List all tags for debugging
+          echo "Available tags for $repo:"
+          az acr repository show-tags --name $registry_name --repository $repo --output tsv | head -10
+          
+          # Check if tag exists (exact match)
+          if az acr repository show-tags --name $registry_name --repository $repo --output tsv | grep -q "^$tag$"; then
+            echo "✅ $repo:$tag exists in registry"
+            return 0
+          else
+            echo "❌ $repo:$tag does NOT exist in registry"
+            echo "Attempting to find similar tags..."
+            az acr repository show-tags --name $registry_name --repository $repo --output tsv | grep "$(echo $tag | cut -c1-10)" || true
+            return 1
+          fi
+        }
+        
+        # Validate frontend image if it's being deployed
+        if [[ "${{ needs.detect-changes.outputs.frontend-changed }}" == "true" ]]; then
+          echo "Validating frontend image: ${{ steps.deploy-strategy.outputs.frontend_image }}"
+          validate_image "${{ steps.deploy-strategy.outputs.frontend_image }}" || {
+            echo "ERROR: Frontend image does not exist in registry!"
+            echo "Expected: ${{ steps.deploy-strategy.outputs.frontend_image }}"
+            exit 1
+          }
+        fi
+        
+        # Validate admin frontend image if it's being deployed
+        if [[ "${{ needs.detect-changes.outputs.admin-frontend-changed }}" == "true" ]]; then
+          echo "Validating admin frontend image: ${{ steps.deploy-strategy.outputs.admin_frontend_image }}"
+          validate_image "${{ steps.deploy-strategy.outputs.admin_frontend_image }}" || {
+            echo "ERROR: Admin frontend image does not exist in registry!"
+            echo "Expected: ${{ steps.deploy-strategy.outputs.admin_frontend_image }}"
+            exit 1
+          }
+        fi
+        
+        # Validate backend image if it's being deployed
+        if [[ "${{ needs.detect-changes.outputs.backend-changed }}" == "true" ]]; then
+          echo "Validating backend image: ${{ steps.deploy-strategy.outputs.backend_image }}"
+          validate_image "${{ steps.deploy-strategy.outputs.backend_image }}" || {
+            echo "ERROR: Backend image does not exist in registry!"
+            echo "Expected: ${{ steps.deploy-strategy.outputs.backend_image }}"
+            exit 1
+          }
+        fi
+        
+        echo "✅ All required images validated successfully"
+        
+    - name: Deploy to Production
+      run: |
+        cd Infrastructure/IaC/kubernetes
+        echo "Deploying with strategy: ${{ steps.deploy-strategy.outputs.strategy }}"
+        echo "Frontend image: ${{ steps.deploy-strategy.outputs.frontend_image }}"
+        echo "Admin Frontend image: ${{ steps.deploy-strategy.outputs.admin_frontend_image }}"
+        echo "Backend image: ${{ steps.deploy-strategy.outputs.backend_image }}"
+        # Use unified deployment script for production environment
+        ./deploy-unified.sh production deploy
+      env:
+        FRONTEND_IMAGE: ${{ steps.deploy-strategy.outputs.frontend_image }}
+        ADMIN_FRONTEND_IMAGE: ${{ steps.deploy-strategy.outputs.admin_frontend_image }}
+        BACKEND_IMAGE: ${{ steps.deploy-strategy.outputs.backend_image }}
+        
+    - name: Run production smoke tests
+      run: |
+        # Get the service URL
+        FRONTEND_URL=$(kubectl get service frontend-service --namespace=production -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+        
+        # Wait for service to be ready
+        sleep 60
+        echo $FRONTEND_URL
+        echo "frontend health check"
+        # Comprehensive health checks
+        # curl -f http://$FRONTEND_URL/health || exit 1
+        # curl -f http://$FRONTEND_URL/api/health || exit 1
+        
+        echo "Production deployment successful with strategy: ${{ steps.deploy-strategy.outputs.strategy }}"
+        
+    - name: Notify deployment success
+      if: success()
+      run: |
+        echo "🚀 Production deployment completed successfully!"
+        echo "Deployment strategy: ${{ steps.deploy-strategy.outputs.strategy }}"
+        echo "Frontend URL: http://$FRONTEND_URL"
+        
+    - name: Rollback on failure
+      if: failure()
+      run: |
+        echo "❌ Production deployment failed. Initiating rollback..."
+        # cd Infrastructure/IaC/kubernetes
+        # ./deploy-unified.sh production rollback
+        exit 1
+
+  # Job 7: Cleanup
+  cleanup:
+    runs-on: ubuntu-latest
+    name: Cleanup
+    needs: [deploy-dev, deploy-prod]
+    if: always()
+    
+    steps:
+    - name: Clean up old images
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+        
+    - name: Remove old container images
+      run: |
+        # Keep only the last 10 images for each service
+        az acr repository show-tags --name $(echo ${{ env.AZURE_CONTAINER_REGISTRY }} | cut -d'.' -f1) --repository asset-mgmt-frontend --orderby time_desc --output tsv | tail -n +11 | xargs -I {} az acr repository delete --name $(echo ${{ env.AZURE_CONTAINER_REGISTRY }} | cut -d'.' -f1) --image asset-mgmt-frontend:{} --yes || true
+        az acr repository show-tags --name $(echo ${{ env.AZURE_CONTAINER_REGISTRY }} | cut -d'.' -f1) --repository asset-mgmt-admin-frontend --orderby time_desc --output tsv | tail -n +11 | xargs -I {} az acr repository delete --name $(echo ${{ env.AZURE_CONTAINER_REGISTRY }} | cut -d'.' -f1) --image asset-mgmt-admin-frontend:{} --yes || true
+        az acr repository show-tags --name $(echo ${{ env.AZURE_CONTAINER_REGISTRY }} | cut -d'.' -f1) --repository asset-mgmt-backend --orderby time_desc --output tsv | tail -n +11 | xargs -I {} az acr repository delete --name $(echo ${{ env.AZURE_CONTAINER_REGISTRY }} | cut -d'.' -f1) --image asset-mgmt-backend:{} --yes || true

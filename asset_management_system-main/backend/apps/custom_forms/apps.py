@@ -1,0 +1,10 @@
+from django.apps import AppConfig
+
+
+class CustomFormsConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "apps.custom_forms"
+    verbose_name = "Custom Forms"
+
+    def ready(self):
+        import apps.custom_forms.signals  # noqa — registers signal handlers

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "asset-vision": {
+      "type": "http",
+      "url": "${ASSET_VISION_MCP_URL}"
+    }
+  }
+}

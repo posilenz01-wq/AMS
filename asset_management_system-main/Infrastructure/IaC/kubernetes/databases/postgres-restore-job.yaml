@@ -1,0 +1,120 @@
+# PostgreSQL Restore Job
+# Use this to restore from a specific backup
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-restore-script
+  namespace: production
+data:
+  restore.sh: |
+    #!/bin/bash
+    set -e
+    
+    # Check if BACKUP_FILE is provided
+    if [ -z "$BACKUP_FILE" ]; then
+      echo "Error: BACKUP_FILE environment variable must be set"
+      echo "Example: postgres/postgres_backup_20250105_020000.sql.gz"
+      exit 1
+    fi
+    
+    echo "Starting PostgreSQL restore at $(date)"
+    echo "Restoring from backup: $BACKUP_FILE"
+    
+    # Download backup from Azure Blob Storage
+    echo "Downloading backup from Azure Blob Storage..."
+    az storage blob download \
+      --account-name $AZURE_STORAGE_ACCOUNT \
+      --account-key $AZURE_STORAGE_KEY \
+      --container-name backups \
+      --name "$BACKUP_FILE" \
+      --file "/tmp/backup.sql.gz"
+    
+    # Decompress backup
+    echo "Decompressing backup..."
+    gunzip /tmp/backup.sql.gz
+    
+    # Drop existing connections (optional - be careful in production)
+    echo "Terminating existing connections..."
+    psql -h $POSTGRES_HOST -U $POSTGRES_USER -d postgres -c "
+      SELECT pg_terminate_backend(pid) 
+      FROM pg_stat_activity 
+      WHERE datname = '$POSTGRES_DB' AND pid <> pg_backend_pid();"
+    
+    # Drop and recreate database
+    echo "Dropping and recreating database..."
+    psql -h $POSTGRES_HOST -U $POSTGRES_USER -d postgres -c "DROP DATABASE IF EXISTS $POSTGRES_DB;"
+    psql -h $POSTGRES_HOST -U $POSTGRES_USER -d postgres -c "CREATE DATABASE $POSTGRES_DB;"
+    
+    # Restore database
+    echo "Restoring database..."
+    psql -h $POSTGRES_HOST -U $POSTGRES_USER -d $POSTGRES_DB < /tmp/backup.sql
+    
+    # Clean up
+    rm -f /tmp/backup.sql
+    
+    echo "Restore completed successfully at $(date)"
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-restore
+  namespace: production
+  labels:
+    app: postgres-restore
+spec:
+  template:
+    metadata:
+      labels:
+        app: postgres-restore
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: postgres-restore
+        image: mcr.microsoft.com/azure-cli:latest
+        command: ["/bin/bash"]
+        args: ["/scripts/restore.sh"]
+        env:
+        - name: POSTGRES_HOST
+          value: "postgres-service"
+        - name: POSTGRES_DB
+          value: "asset_management"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: AZURE_STORAGE_ACCOUNT
+          valueFrom:
+            secretKeyRef:
+              name: azure-storage-secret
+              key: storage-account
+        - name: AZURE_STORAGE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: azure-storage-secret
+              key: storage-key
+        # Set this to the backup file you want to restore
+        - name: BACKUP_FILE
+          value: "postgres/postgres_backup_YYYYMMDD_HHMMSS.sql.gz"
+        volumeMounts:
+        - name: restore-script
+          mountPath: /scripts
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: "1000m"
+            memory: "1Gi"
+      volumes:
+      - name: restore-script
+        configMap:
+          name: postgres-restore-script
+          defaultMode: 0755

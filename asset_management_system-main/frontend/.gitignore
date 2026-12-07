@@ -1,0 +1,76 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Testing
+coverage
+.nyc_output
+
+# Build
+dist
+dist-ssr
+build
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env_docker
+.env.onprem
+
+# Misc
+.cache
+.eslintcache
+.stylelintcache
+.npm
+.yarn-integrity
+.history
+.vercel
+.netlify
+.next
+.turbo
+.cache-loader
+.parcel-cache
+.rollup.cache
+.docusaurus
+.serverless
+.fusebox
+.dynamodb
+.tern-port
+.webpack
+.grunt
+.lock-wscript
+bower_components
+jspm_packages
+web_modules
+
+# TLS/SSL Certificates (managed by cert-manager in K8s)
+nginx/certs/
+*.crt
+*.key
+*.pem

@@ -1,0 +1,42 @@
+/* Make tree node take full width */
+.ant-tree-treenode {
+  width: 100%;
+}
+
+/* Make content wrapper fill full row */
+.ant-tree-node-content-wrapper {
+  flex: 1;
+  width: 100%;
+}
+
+/* Fix hover background */
+.ant-tree-node-content-wrapper:hover {
+  background-color: rgba(0, 0, 0, 0.04) !important;
+  width: 100%;
+}
+
+/* Fix selected state */
+.ant-tree-node-selected .ant-tree-node-content-wrapper {
+  background-color: rgba(25, 118, 210, 0.12) !important;
+  width: 100%;
+}
+
+/* Ensure full clickable row */
+.ant-tree-treenode {
+  display: flex;
+  align-items: center;
+}
+
+/* Optional: better spacing */
+.ant-tree-node-content-wrapper {
+  padding: 4px 8px;
+}
+
+.ant-tree-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;  /* increase clickable area */
+  height: 24px;
+  font-size: 16px !important; /* override Ant */
+}

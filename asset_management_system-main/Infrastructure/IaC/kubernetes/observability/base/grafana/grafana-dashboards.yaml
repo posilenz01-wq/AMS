@@ -1,0 +1,1422 @@
+# ConfigMap: Grafana dashboard JSON files.
+# Each key is the filename; Grafana reads them from /var/lib/grafana/dashboards
+# (configured by the grafana-dashboards-config provider ConfigMap).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: observability
+data:
+  application-red.json: |
+    {
+      "__inputs": [],
+      "__requires": [],
+      "annotations": { "list": [] },
+      "description": "Application RED metrics — Rate, Errors, Duration per endpoint",
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 1,
+      "id": null,
+      "links": [],
+      "panels": [
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+          "id": 1,
+          "title": "Request Rate",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "palette-classic" },
+              "custom": { "lineWidth": 2 },
+              "unit": "reqps"
+            }
+          },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 1 },
+          "id": 2,
+          "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table" } },
+          "targets": [
+            {
+              "expr": "sum by (tenant_id) (tenant:http_requests:rate5m)",
+              "legendFormat": "{{tenant_id}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Request Rate by Tenant (req/s)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "palette-classic" },
+              "custom": { "lineWidth": 2 },
+              "unit": "percentunit",
+              "thresholds": {
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 0.01 },
+                  { "color": "red", "value": 0.05 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 1 },
+          "id": 3,
+          "targets": [
+            {
+              "expr": "sum by (tenant_id) (tenant:http_error_ratio:rate5m)",
+              "legendFormat": "{{tenant_id}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Error Rate by Tenant (%)",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+          "id": 10,
+          "title": "Latency",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": { "lineWidth": 2 },
+              "thresholds": {
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 1 },
+                  { "color": "red", "value": 2 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
+          "id": 4,
+          "targets": [
+            {
+              "expr": "tenant:http_latency_p95:rate5m",
+              "legendFormat": "p95 {{tenant_id}}",
+              "refId": "A"
+            },
+            {
+              "expr": "tenant:http_latency_p99:rate5m",
+              "legendFormat": "p99 {{tenant_id}}",
+              "refId": "B"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(django_http_request_duration_seconds_bucket[5m])))",
+              "legendFormat": "p95 exemplars",
+              "refId": "C",
+              "exemplar": true,
+              "hide": true
+            }
+          ],
+          "title": "Latency p95 / p99 by Tenant",
+          "type": "timeseries"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "reqps" } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
+          "id": 5,
+          "targets": [
+            {
+              "expr": "sum by (status) (rate(django_http_requests_total[5m]))",
+              "legendFormat": "HTTP {{status}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Request Rate by HTTP Status",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+          "id": 20,
+          "title": "Infrastructure",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 } },
+          "gridPos": { "h": 6, "w": 8, "x": 0, "y": 19 },
+          "id": 6,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "avg(cluster:cpu_utilization:avg5m)",
+              "legendFormat": "CPU %",
+              "refId": "A"
+            }
+          ],
+          "title": "Cluster CPU Utilisation",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 } },
+          "gridPos": { "h": 6, "w": 8, "x": 8, "y": 19 },
+          "id": 7,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "avg(cluster:memory_utilization:avg)",
+              "legendFormat": "Memory %",
+              "refId": "A"
+            }
+          ],
+          "title": "Cluster Memory Utilisation",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short" } },
+          "gridPos": { "h": 6, "w": 8, "x": 16, "y": 19 },
+          "id": 8,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "count(kube_pod_status_phase{namespace=\"production\", phase=\"Running\"})",
+              "legendFormat": "Running Pods",
+              "refId": "A"
+            }
+          ],
+          "title": "Running Pods (production)",
+          "type": "stat"
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 38,
+      "tags": ["application", "red", "production"],
+      "templating": { "list": [] },
+      "time": { "from": "now-3h", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Application — RED Metrics",
+      "uid": "app-red-metrics",
+      "version": 1
+    }
+  asset-management-overview.json: |
+    {
+      "dashboard": {
+        "title": "Asset Management System - Overview",
+        "tags": ["asset-management", "gwc"],
+        "timezone": "browser",
+        "schemaVersion": 16,
+        "version": 1,
+        "refresh": "30s",
+        "panels": [
+          {
+            "id": 1,
+            "title": "Request Rate",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "sum(rate(django_http_requests_total[5m])) by (status)",
+                "legendFormat": "{{status}}",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 2,
+            "title": "Request Latency (p95)",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+            "targets": [
+              {
+                "expr": "histogram_quantile(0.95, rate(django_http_request_duration_seconds_bucket[5m]))",
+                "legendFormat": "p95",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 3,
+            "title": "Error Rate",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+            "targets": [
+              {
+                "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[5m])) / sum(rate(django_http_requests_total[5m]))",
+                "legendFormat": "Error Rate",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 4,
+            "title": "Active Requests",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+            "targets": [
+              {
+                "expr": "sum(django_http_requests_active)",
+                "legendFormat": "Active Requests",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 5,
+            "title": "Running Pods (all app namespaces)",
+            "type": "stat",
+            "gridPos": {"h": 4, "w": 6, "x": 0, "y": 16},
+            "targets": [
+              {
+                "expr": "count(kube_pod_status_phase{namespace!~\"kube-system|observability|ingress-nginx\", phase=\"Running\"})",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 6,
+            "title": "Database Connections",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 20},
+            "targets": [
+              {
+                "expr": "pg_stat_database_numbackends",
+                "legendFormat": "{{datname}}",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 7,
+            "title": "Celery Queue Length",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 20},
+            "targets": [
+              {
+                "expr": "celery_queue_length",
+                "legendFormat": "{{queue}}",
+                "refId": "A"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  celery-workers.json: |
+    {
+      "__inputs": [],
+      "__requires": [],
+      "description": "Celery worker health — task rates, queue depth, failures, duration",
+      "editable": true,
+      "graphTooltip": 1,
+      "id": null,
+      "panels": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short" } },
+          "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+          "id": 1,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "celery_workers",
+              "legendFormat": "workers",
+              "refId": "A"
+            }
+          ],
+          "title": "Active Workers",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short" } },
+          "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+          "id": 2,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "sum(celery_queue_length)",
+              "legendFormat": "queued",
+              "refId": "A"
+            }
+          ],
+          "title": "Total Queued Tasks",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops", "color": { "fixedColor": "green", "mode": "fixed" } } },
+          "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+          "id": 3,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "sum(celery:task_success:rate5m)",
+              "legendFormat": "success/s",
+              "refId": "A"
+            }
+          ],
+          "title": "Task Success Rate",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops", "color": { "fixedColor": "red", "mode": "fixed" } } },
+          "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+          "id": 4,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "sum(celery:task_failure:rate5m)",
+              "legendFormat": "failures/s",
+              "refId": "A"
+            }
+          ],
+          "title": "Task Failure Rate",
+          "type": "stat"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+          "id": 10,
+          "title": "Queue Depth",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "custom": { "lineWidth": 2 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+          "id": 5,
+          "targets": [
+            {
+              "expr": "celery_queue_length",
+              "legendFormat": "{{queue}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Queue Depth by Queue",
+          "type": "timeseries"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops", "custom": { "lineWidth": 2 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+          "id": 6,
+          "targets": [
+            {
+              "expr": "celery:task_success:rate5m",
+              "legendFormat": "success {{task}}",
+              "refId": "A"
+            },
+            {
+              "expr": "celery:task_failure:rate5m",
+              "legendFormat": "failure {{task}}",
+              "refId": "B"
+            }
+          ],
+          "title": "Task Rate by Type (success vs failure)",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+          "id": 20,
+          "title": "Task Duration",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "s", "custom": { "lineWidth": 2 } } },
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 15 },
+          "id": 7,
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.50, sum by (task, le) (rate(celery_task_runtime_seconds_bucket[5m])))",
+              "legendFormat": "p50 {{task}}",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (task, le) (rate(celery_task_runtime_seconds_bucket[5m])))",
+              "legendFormat": "p95 {{task}}",
+              "refId": "B"
+            }
+          ],
+          "title": "Task Execution Duration p50 / p95",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+          "id": 30,
+          "title": "Celery Logs",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 24 },
+          "id": 8,
+          "options": { "dedupStrategy": "none", "showTime": true, "sortOrder": "Descending", "wrapLogMessage": true },
+          "targets": [
+            {
+              "expr": "{namespace=\"production\", container=~\"celery.*\"} |= \"\" | json | level=~\"$level\"",
+              "refId": "A"
+            }
+          ],
+          "title": "Celery Logs",
+          "type": "logs"
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 38,
+      "tags": ["celery", "workers", "production"],
+      "templating": {
+        "list": [
+          {
+            "hide": 0,
+            "includeAll": true,
+            "label": "Log Level",
+            "multi": false,
+            "name": "level",
+            "options": [
+              { "selected": true, "text": "All", "value": "$__all" },
+              { "selected": false, "text": "ERROR", "value": "ERROR" },
+              { "selected": false, "text": "WARNING", "value": "WARNING" },
+              { "selected": false, "text": "INFO", "value": "INFO" }
+            ],
+            "query": "All,ERROR,WARNING,INFO",
+            "type": "custom"
+          }
+        ]
+      },
+      "time": { "from": "now-3h", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Celery Workers",
+      "uid": "celery-workers",
+      "version": 1
+    }
+  slo.json: |
+    {
+      "__inputs": [],
+      "__requires": [],
+      "description": "SLO error budget, burn rates, and availability",
+      "editable": true,
+      "graphTooltip": 1,
+      "id": null,
+      "panels": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1,
+              "thresholds": {
+                "steps": [
+                  { "color": "red",    "value": null },
+                  { "color": "yellow", "value": 0.99 },
+                  { "color": "green",  "value": 0.999 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+          "id": 1,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "orientation": "auto" },
+          "targets": [
+            {
+              "expr": "1 - sum(rate(django_http_requests_total{status=~\"5..\"}[30d])) / sum(rate(django_http_requests_total[30d]))",
+              "legendFormat": "30d availability",
+              "refId": "A"
+            }
+          ],
+          "title": "Availability (30 days)",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "min": 0,
+              "max": 0.001,
+              "thresholds": {
+                "steps": [
+                  { "color": "green",  "value": null },
+                  { "color": "yellow", "value": 0.0005 },
+                  { "color": "red",    "value": 0.0009 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+          "id": 2,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "1 - (1 - sum(rate(django_http_requests_total{status=~\"5..\"}[30d])) / sum(rate(django_http_requests_total[30d])))",
+              "legendFormat": "error budget consumed",
+              "refId": "A"
+            }
+          ],
+          "title": "Error Budget Consumed",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "steps": [
+                  { "color": "green",  "value": null },
+                  { "color": "yellow", "value": 3 },
+                  { "color": "red",    "value": 14 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+          "id": 3,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[1h])) / sum(rate(django_http_requests_total[1h])) / 0.001",
+              "legendFormat": "burn rate 1h",
+              "refId": "A"
+            }
+          ],
+          "title": "Burn Rate (1h window)",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "steps": [
+                  { "color": "green",  "value": null },
+                  { "color": "yellow", "value": 3 },
+                  { "color": "red",    "value": 14 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+          "id": 4,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[6h])) / sum(rate(django_http_requests_total[6h])) / 0.001",
+              "legendFormat": "burn rate 6h",
+              "refId": "A"
+            }
+          ],
+          "title": "Burn Rate (6h window)",
+          "type": "stat"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 },
+          "id": 10,
+          "title": "Burn Rate Over Time",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "unit": "short", "custom": { "lineWidth": 2 } },
+            "overrides": [
+              {
+                "matcher": { "id": "byName", "options": "fast burn threshold (14x)" },
+                "properties": [{ "id": "custom.lineStyle", "value": { "fill": "dash" } }, { "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }]
+              },
+              {
+                "matcher": { "id": "byName", "options": "slow burn threshold (3x)" },
+                "properties": [{ "id": "custom.lineStyle", "value": { "fill": "dash" } }, { "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } }]
+              }
+            ]
+          },
+          "gridPos": { "h": 9, "w": 24, "x": 0, "y": 7 },
+          "id": 5,
+          "targets": [
+            {
+              "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[1h])) / sum(rate(django_http_requests_total[1h])) / 0.001",
+              "legendFormat": "burn rate 1h",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(rate(django_http_requests_total{status=~\"5..\"}[6h])) / sum(rate(django_http_requests_total[6h])) / 0.001",
+              "legendFormat": "burn rate 6h",
+              "refId": "B"
+            },
+            {
+              "expr": "vector(14)",
+              "legendFormat": "fast burn threshold (14x)",
+              "refId": "C"
+            },
+            {
+              "expr": "vector(3)",
+              "legendFormat": "slow burn threshold (3x)",
+              "refId": "D"
+            }
+          ],
+          "title": "Burn Rate Trend (1h and 6h) vs Thresholds",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 16 },
+          "id": 20,
+          "title": "Error Budget Remaining Over Time",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1,
+              "custom": { "lineWidth": 2 },
+              "thresholds": {
+                "steps": [
+                  { "color": "red",    "value": null },
+                  { "color": "yellow", "value": 0.25 },
+                  { "color": "green",  "value": 0.5 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 9, "w": 24, "x": 0, "y": 17 },
+          "id": 6,
+          "options": { "thresholdsStyle": { "mode": "area" } },
+          "targets": [
+            {
+              "expr": "1 - (sum(increase(django_http_requests_total{status=~\"5..\"}[$__range])) / sum(increase(django_http_requests_total[$__range]))) / 0.001",
+              "legendFormat": "error budget remaining",
+              "refId": "A"
+            }
+          ],
+          "title": "Error Budget Remaining (in selected time range)",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 26 },
+          "id": 30,
+          "title": "Per-Tenant SLO Breakdown",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "unit": "percentunit" },
+            "overrides": []
+          },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 27 },
+          "id": 7,
+          "targets": [
+            {
+              "expr": "1 - sum by (tenant_id) (rate(django_http_requests_total{status=~\"5..\"}[1h])) / sum by (tenant_id) (rate(django_http_requests_total[1h]))",
+              "legendFormat": "{{tenant_id}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Availability by Tenant (1h)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short" } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 27 },
+          "id": 8,
+          "targets": [
+            {
+              "expr": "sum by (tenant_id) (rate(django_http_requests_total{status=~\"5..\"}[1h])) / sum by (tenant_id) (rate(django_http_requests_total[1h])) / 0.001",
+              "legendFormat": "{{tenant_id}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Burn Rate by Tenant (1h)",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 35 },
+          "id": 40,
+          "title": "Active SLO Alerts",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 36 },
+          "id": 9,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "showThresholdLabels": false },
+          "targets": [
+            {
+              "expr": "ALERTS{alertname=~\"SLO.*\", alertstate=\"firing\"}",
+              "legendFormat": "{{alertname}} — {{severity}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Firing SLO Alerts",
+          "type": "stat"
+        }
+      ],
+      "refresh": "1m",
+      "schemaVersion": 38,
+      "tags": ["slo", "error-budget", "production"],
+      "templating": { "list": [] },
+      "time": { "from": "now-30d", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "SLO — Error Budget",
+      "uid": "slo-error-budget",
+      "version": 1
+    }
+  tenant-overview.json: |
+    {
+      "__inputs": [],
+      "__requires": [],
+      "annotations": { "list": [] },
+      "description": "Per-tenant overview. Use the tenant_id variable to drill into a specific tenant.",
+      "editable": true,
+      "graphTooltip": 1,
+      "id": null,
+      "links": [],
+      "panels": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "reqps" } },
+          "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+          "id": 1,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "textMode": "auto" },
+          "targets": [
+            {
+              "expr": "sum(tenant:http_requests:rate5m{tenant_id=~\"$tenant_id\"})",
+              "legendFormat": "req/s",
+              "refId": "A"
+            }
+          ],
+          "title": "Request Rate",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "thresholds": {
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 0.01 },
+                  { "color": "red", "value": 0.05 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+          "id": 2,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "sum(tenant:http_error_ratio:rate5m{tenant_id=~\"$tenant_id\"})",
+              "legendFormat": "error %",
+              "refId": "A"
+            }
+          ],
+          "title": "Error Rate",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 1 },
+                  { "color": "red", "value": 2 }
+                ]
+              }
+            }
+          },
+          "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+          "id": 3,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "tenant:http_latency_p95:rate5m{tenant_id=~\"$tenant_id\"}",
+              "legendFormat": "p95",
+              "refId": "A"
+            }
+          ],
+          "title": "Latency p95",
+          "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short" } },
+          "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+          "id": 4,
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+          "targets": [
+            {
+              "expr": "count(kube_pod_status_phase{namespace=\"production\",phase=\"Running\"}) by (pod)",
+              "legendFormat": "pods",
+              "refId": "A"
+            }
+          ],
+          "title": "Running Pods",
+          "type": "stat"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 },
+          "id": 10,
+          "title": "Tenant Traffic Over Time",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "lineWidth": 2 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 7 },
+          "id": 5,
+          "targets": [
+            {
+              "expr": "tenant:http_requests:rate5m{tenant_id=~\"$tenant_id\"}",
+              "legendFormat": "{{tenant_id}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Requests/s — $tenant_id",
+          "type": "timeseries"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "percentunit", "custom": { "lineWidth": 2 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 7 },
+          "id": 6,
+          "targets": [
+            {
+              "expr": "tenant:http_error_ratio:rate5m{tenant_id=~\"$tenant_id\"}",
+              "legendFormat": "{{tenant_id}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Error Ratio — $tenant_id",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 15 },
+          "id": 20,
+          "title": "Logs",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 16 },
+          "id": 7,
+          "options": {
+            "dedupStrategy": "none",
+            "showLabels": false,
+            "showTime": true,
+            "sortOrder": "Descending",
+            "wrapLogMessage": true
+          },
+          "targets": [
+            {
+              "expr": "{namespace=\"production\", tenant_id=~\"$tenant_id\"} |= \"\" | json",
+              "legendFormat": "",
+              "refId": "A"
+            }
+          ],
+          "title": "Logs — $tenant_id",
+          "type": "logs"
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 38,
+      "tags": ["tenant", "multi-tenant", "production"],
+      "templating": {
+        "list": [
+          {
+            "datasource": { "type": "prometheus", "uid": "prometheus" },
+            "definition": "label_values(tenant:http_requests:rate5m, tenant_id)",
+            "hide": 0,
+            "includeAll": true,
+            "label": "Tenant",
+            "multi": true,
+            "name": "tenant_id",
+            "options": [],
+            "query": {
+              "query": "label_values(tenant:http_requests:rate5m, tenant_id)",
+              "refId": "StandardVariableQuery"
+            },
+            "refresh": 2,
+            "regex": "",
+            "sort": 1,
+            "type": "query"
+          }
+        ]
+      },
+      "time": { "from": "now-3h", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Tenant Overview",
+      "uid": "tenant-overview",
+      "version": 1
+    }
+  traces-explorer.json: |
+    {
+      "__inputs": [],
+      "__requires": [],
+      "description": "Distributed traces \u2014 service map, span metrics from Tempo metrics_generator, and TraceQL search",
+      "editable": true,
+      "graphTooltip": 1,
+      "id": null,
+      "links": [],
+      "panels": [
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "id": 1,
+          "title": "Service Map",
+          "type": "row"
+        },
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "description": "Live service dependency graph \u2014 node size \u221d request rate, colour \u221d error rate. Click a node to filter traces. Powered by Tempo metrics_generator service-graphs processor.",
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 14,
+            "w": 24,
+            "x": 0,
+            "y": 1
+          },
+          "id": 2,
+          "options": {
+            "nodes": {
+              "mainStatUnit": "r/s"
+            },
+            "edges": {}
+          },
+          "targets": [
+            {
+              "queryType": "serviceMap",
+              "refId": "A"
+            }
+          ],
+          "title": "Service Map",
+          "type": "nodeGraph"
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 15
+          },
+          "id": 10,
+          "title": "Span Metrics  \u00b7  auto-generated by Tempo metrics_generator \u2192 Prometheus",
+          "type": "row"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Requests/s per service derived from OTLP spans (traces_spanmetrics_calls_total). Server + consumer spans only.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2
+              },
+              "unit": "reqps"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 16
+          },
+          "id": 11,
+          "targets": [
+            {
+              "expr": "sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[5m]))",
+              "legendFormat": "{{service}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Request Rate by Service",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Fraction of spans with STATUS_CODE_ERROR per service.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2
+              },
+              "unit": "percentunit",
+              "thresholds": {
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 0.01
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.05
+                  }
+                ]
+              }
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 8,
+            "y": 16
+          },
+          "id": 12,
+          "targets": [
+            {
+              "expr": "sum by (service) (rate(traces_spanmetrics_calls_total{status_code=\"STATUS_CODE_ERROR\",span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[5m])) / sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[5m]))",
+              "legendFormat": "{{service}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Error Rate by Service",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "p95 span duration per service from traces_spanmetrics_duration_milliseconds_bucket.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2
+              },
+              "unit": "ms",
+              "thresholds": {
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 500
+                  },
+                  {
+                    "color": "red",
+                    "value": 1000
+                  }
+                ]
+              }
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 16,
+            "y": 16
+          },
+          "id": 13,
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (service, le) (rate(traces_spanmetrics_duration_milliseconds_bucket{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[5m])))",
+              "legendFormat": "p95 {{service}}",
+              "refId": "A"
+            }
+          ],
+          "title": "p95 Latency by Service",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 24
+          },
+          "id": 20,
+          "title": "Service Graph  \u00b7  client\u2192server call edges from metrics_generator",
+          "type": "row"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "RPS per client\u2192server pair from the service-graphs processor (traces_service_graph_request_total).",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2
+              },
+              "unit": "reqps"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 25
+          },
+          "id": 21,
+          "targets": [
+            {
+              "expr": "sum by (client, server) (rate(traces_service_graph_request_total[5m]))",
+              "legendFormat": "{{client}} \u2192 {{server}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Service Graph \u2014 Request Rate",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Failed RPS per client\u2192server pair \u2014 useful for spotting which dependency is throwing errors.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2
+              },
+              "unit": "reqps"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 25
+          },
+          "id": 22,
+          "targets": [
+            {
+              "expr": "sum by (client, server) (rate(traces_service_graph_request_failed_total[5m]))",
+              "legendFormat": "{{client}} \u2192 {{server}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Service Graph \u2014 Failed Request Rate",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 33
+          },
+          "id": 30,
+          "title": "Trace Search  \u00b7  TraceQL \u2014 click any row to open the full waterfall",
+          "type": "row"
+        },
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "description": "20 most recent traces that contain at least one error span. Start here when an alert fires.",
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 12,
+            "x": 0,
+            "y": 34
+          },
+          "id": 31,
+          "options": {
+            "frameType": "trace"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "tempo",
+                "uid": "tempo"
+              },
+              "limit": 20,
+              "query": "{ status = error }",
+              "queryType": "traceql",
+              "refId": "A",
+              "tableType": "traces"
+            }
+          ],
+          "title": "Recent Error Traces  { status = error }",
+          "type": "traces"
+        },
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "description": "20 most recent traces taking longer than 2 s end-to-end. Good starting point for latency investigations.",
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 12,
+            "x": 12,
+            "y": 34
+          },
+          "id": 32,
+          "options": {
+            "frameType": "trace"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "tempo",
+                "uid": "tempo"
+              },
+              "limit": 20,
+              "query": "{ duration > 2s }",
+              "queryType": "traceql",
+              "refId": "A",
+              "tableType": "traces"
+            }
+          ],
+          "title": "Slowest Traces  { duration > 2s }",
+          "type": "traces"
+        },
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "description": "All traces for the selected service \u2014 use the Service dropdown above to filter.",
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 24,
+            "x": 0,
+            "y": 44
+          },
+          "id": 33,
+          "options": {
+            "frameType": "trace"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "tempo",
+                "uid": "tempo"
+              },
+              "limit": 50,
+              "query": "{ resource.service.name = \"$service\" }",
+              "queryType": "traceql",
+              "refId": "A",
+              "tableType": "traces"
+            }
+          ],
+          "title": "Traces by Service \u2014 $service",
+          "type": "traces"
+        }
+      ],
+      "refresh": "1m",
+      "schemaVersion": 38,
+      "tags": [
+        "traces",
+        "tempo",
+        "distributed-tracing",
+        "production"
+      ],
+      "templating": {
+        "list": [
+          {
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "definition": "label_values(traces_spanmetrics_calls_total, service)",
+            "hide": 0,
+            "includeAll": false,
+            "label": "Service",
+            "multi": false,
+            "name": "service",
+            "options": [],
+            "query": {
+              "query": "label_values(traces_spanmetrics_calls_total, service)",
+              "refId": "A"
+            },
+            "refresh": 2,
+            "regex": "",
+            "sort": 1,
+            "type": "query"
+          }
+        ]
+      },
+      "time": {
+        "from": "now-1h",
+        "to": "now"
+      },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Distributed Traces Explorer",
+      "uid": "traces-explorer",
+      "version": 1
+    }

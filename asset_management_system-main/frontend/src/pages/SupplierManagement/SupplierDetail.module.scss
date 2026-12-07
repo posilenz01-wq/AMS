@@ -1,0 +1,108 @@
+.supplierDetWrapper {
+  width: 100%;
+  
+  .supplierDetContainer {
+    padding: 20px;
+    background-color: #ffffff;
+    
+    h4 {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 20px;
+      color: #1976d2;
+    }
+  }
+  
+  .supplierBasic {
+    padding-bottom: 20px;
+    margin-bottom: 20px;
+  }
+  
+  .supplierInfo {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    
+    .infoItem {
+      flex: 1;
+      min-width: 200px;
+      
+      .label {
+        font-size: 12px;
+        color: #666666;
+        margin-bottom: 5px;
+      }
+      
+      .value {
+        font-size: 14px;
+        font-weight: 500;
+      }
+    }
+  }
+  
+  .statusBadge {
+    display: inline-block;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    
+    &.active {
+      background-color: rgba(76, 175, 80, 0.1);
+      color: #4caf50;
+    }
+    
+    &.inactive {
+      background-color: rgba(244, 67, 54, 0.1);
+      color: #f44336;
+    }
+  }
+}
+
+.supplierAssetsTable {
+  width: 100%;
+  border-collapse: collapse;
+  
+  th {
+    text-align: left;
+    padding: 12px 16px;
+    background-color: #f5f5f5;
+    font-weight: 600;
+    font-size: 14px;
+    color: #333333;
+    border-bottom: 1px solid #e0e0e0;
+  }
+  
+  td {
+    padding: 12px 16px;
+    font-size: 14px;
+    border-bottom: 1px solid #e0e0e0;
+    
+    &.nameCell {
+      font-weight: 500;
+      color: #1976d2;
+    }
+  }
+  
+  tr:hover {
+    background-color: rgba(25, 118, 210, 0.05);
+  }
+}
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+  color: #666666;
+  
+  p {
+    margin-top: 16px;
+    font-size: 14px;
+  }
+}
+
+.actionButton {
+  margin-left: 8px;
+}

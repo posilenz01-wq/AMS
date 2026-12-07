@@ -1,0 +1,115 @@
+# =============================================================================
+# Frontend (React / Nginx) — On-Premises Environment
+# Namespace: onprem
+# Key differences from development:
+#   - Single replica (POC single-node RKE2)
+#   - No HPA (not needed for POC)
+# =============================================================================
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend-deployment
+  namespace: onprem
+  labels:
+    app: asset-mgmt-frontend
+    component: frontend
+    version: v1
+    environment: onprem
+    app.kubernetes.io/name: onprem-system
+    app.kubernetes.io/component: frontend
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: asset-mgmt-frontend
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-frontend
+        component: frontend
+        version: v1
+    spec:
+      containers:
+      - name: frontend
+        image: {{FRONTEND_IMAGE}}
+        ports:
+        - containerPort: 8080
+          name: http
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "200m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        env:
+        - name: DEPLOYMENT_TIMESTAMP
+          value: "{{DEPLOYMENT_TIMESTAMP}}"
+        - name: BUILD_VERSION
+          value: "{{BUILD_VERSION}}"
+        envFrom:
+        - configMapRef:
+            name: frontend-config
+        - secretRef:
+            name: frontend-secrets
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 101
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: nginx-cache
+          mountPath: /var/cache/nginx
+        - name: nginx-run
+          mountPath: /var/run
+      volumes:
+      - name: nginx-cache
+        emptyDir: {}
+      - name: nginx-run
+        emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-service
+  namespace: onprem
+  labels:
+    app: asset-mgmt-frontend
+    component: frontend
+    environment: onprem
+    app.kubernetes.io/name: onprem-system
+    app.kubernetes.io/component: frontend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+  selector:
+    app: asset-mgmt-frontend

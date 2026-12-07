@@ -1,0 +1,60 @@
+.imageGalleryContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+
+  .imageWrapper {
+    position: relative;
+  }
+
+  .navigationContainer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+
+    .navButton {
+      min-width: 32px;
+      min-height: 32px;
+      padding: 4px;
+      transition: all 0.2s ease;
+    }
+  }
+
+  .imageCounter {
+    font-size: 13px;
+    color: #333;
+    font-weight: 500;
+    min-width: 40px;
+    text-align: center;
+  }
+}
+
+.modalContent {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 95vw;
+  max-height: 95vh;
+  outline: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  .modalImage {
+    max-width: 100%;
+    max-height: 95vh;
+    object-fit: contain;
+    border-radius: 8px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  }
+
+  .closeButton {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 2;
+  }
+}

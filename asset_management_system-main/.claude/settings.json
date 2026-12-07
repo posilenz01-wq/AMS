@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest"]
+    }
+  },
+  "permissions": {
+    "allow": ["Bash(glab api:*)", "Bash(glab mr note:*)"]
+  }
+}

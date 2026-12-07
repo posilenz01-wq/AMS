@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: onprem
+  labels:
+    environment: onprem
+    managed-by: kubectl
+    app.kubernetes.io/name: asset-management-system
+    app.kubernetes.io/part-of: onprem-deployment

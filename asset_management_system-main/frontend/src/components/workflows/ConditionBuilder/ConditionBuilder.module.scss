@@ -1,0 +1,407 @@
+@use '../../../styles/partials/color' as color;
+
+.conditionBuilderContainer {
+  .conditionBuilderHeader {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    background-color: color.$theme_bg;
+    border-radius: 6px;
+    border-left: 3px solid color.$theme_primary;
+  }
+
+  .conditionsList {
+    margin-bottom: 20px;
+
+    .conditionsTitle {
+      font-size: 14px;
+      font-weight: 500;
+      color: color.$dark_color;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .conditionsSimpleList {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .conditionItem {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      background-color: white;
+      border: 1px solid color.$theme_border;
+      border-radius: 6px;
+      transition: all 0.2s ease;
+
+      &:hover {
+        border-color: color.$theme_primary;
+        box-shadow: 0 2px 4px rgba(color.$theme_primary, 0.1);
+      }
+
+      .conditionContent {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex: 1;
+
+        .conditionText {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex: 1;
+
+          .fieldName {
+            font-weight: 500;
+            color: color.$dark_color;
+            font-size: 14px;
+          }
+
+          .operator {
+            color: color.$theme_primary;
+            font-size: 13px;
+            font-weight: 500;
+            background-color: color.$active_chips_bg;
+            padding: 2px 8px;
+            border-radius: 12px;
+          }
+
+          .value {
+            color: color.$text;
+            font-size: 14px;
+            font-style: italic;
+          }
+        }
+
+        .typeChip {
+          background-color: color.$theme_bg;
+          color: color.$text;
+          font-size: 11px;
+          font-weight: 500;
+          text-transform: uppercase;
+          border: 1px solid color.$theme_border;
+        }
+      }
+
+      .conditionActions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+
+        .editButton {
+          color: color.$text;
+          padding: 4px;
+          transition: all 0.2s ease;
+          position: relative;
+
+          &:hover {
+            color: color.$theme_primary;
+            background-color: rgba(color.$theme_primary, 0.1);
+            transform: scale(1.05);
+          }
+
+          &:active {
+            transform: scale(0.95);
+          }
+
+          &:disabled {
+            color: color.$disable_color;
+            cursor: not-allowed;
+            transform: none;
+          }
+
+          // Prevent shake effect during loading
+          &:focus {
+            outline: none;
+          }
+        }
+
+        .deleteButton {
+          color: color.$text;
+          padding: 4px;
+          transition: all 0.2s ease;
+          position: relative;
+
+          &:hover {
+            color: color.$danger_color;
+            background-color: rgba(color.$danger_color, 0.1);
+            transform: scale(1.05);
+          }
+
+          &:active {
+            transform: scale(0.95);
+          }
+
+          &:disabled {
+            color: color.$disable_color;
+            cursor: not-allowed;
+            transform: none;
+          }
+
+          // Prevent shake effect during loading
+          &:focus {
+            outline: none;
+          }
+        }
+      }
+    }
+  }
+
+  .noConditionsAlert {
+    margin-bottom: 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    background-color: rgba(color.$theme_primary, 0.05);
+    border: 1px solid rgba(color.$theme_primary, 0.2);
+    color: color.$theme_primary;
+
+    :global {
+      .MuiAlert-icon {
+        color: color.$theme_primary;
+      }
+    }
+  }
+
+  .addConditionSection {
+    display: flex;
+    justify-content: center;
+    padding: 16px;
+
+    .addConditionButton {
+      font-size: 14px;
+      padding: 8px 20px;
+      border-color: color.$theme_primary;
+      color: color.$theme_primary;
+      font-weight: 500;
+
+      &:hover {
+        background-color: rgba(color.$theme_primary, 0.04);
+        border-color: color.$theme_primary;
+      }
+    }
+  }
+
+  .addConditionCard {
+    border: 1px solid color.$theme_border;
+    border-radius: 6px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+    margin-bottom: 16px;
+    transition: all 0.3s ease;
+    
+    &.editing {
+      border-color: color.$theme_primary;
+      box-shadow: 0 4px 12px rgba(color.$theme_primary, 0.15);
+    }
+
+    .addConditionTitle {
+      font-size: 16px;
+      font-weight: 500;
+      color: color.$dark_color;
+      margin-bottom: 16px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid color.$theme_border;
+    }
+
+    .conditionForm {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+
+      .fieldSelectors {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+
+        @media (max-width: 768px) {
+          grid-template-columns: 1fr;
+        }
+
+        .fieldTypeSelect,
+        .fieldSelect {
+          min-width: 200px;
+        }
+      }
+
+      .conditionBuilderWrapper {
+        padding: 16px;
+        background-color: color.$theme_bg;
+        border-radius: 6px;
+        border: 1px solid color.$theme_border;
+      }
+
+      .conditionFormActions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 12px;
+        padding-top: 8px;
+        border-top: 1px solid color.$theme_border;
+      }
+    }
+  }
+
+  .editConditionCard {
+    border: 1px solid color.$theme_primary;
+    border-radius: 6px;
+    box-shadow: 0 2px 8px rgba(color.$theme_primary, 0.1);
+    margin-bottom: 8px;
+    background-color: rgba(color.$theme_primary, 0.02);
+
+    .editConditionTitle {
+      font-size: 14px;
+      font-weight: 500;
+      color: color.$theme_primary;
+      margin-bottom: 16px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(color.$theme_primary, 0.2);
+    }
+
+    .editConditionActions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 12px;
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(color.$theme_primary, 0.2);
+    }
+  }
+}
+
+// Custom Material-UI overrides for consistency
+.conditionBuilderContainer {
+  :global {
+    .MuiFormControl-root {
+      .MuiInputBase-root {
+        background-color: color.$form_field_bg;
+        border-radius: 6px;
+        
+        &.Mui-focused {
+          .MuiOutlinedInput-notchedOutline {
+            border-color: color.$theme_primary;
+          }
+        }
+      }
+
+      .MuiInputLabel-root {
+        &.Mui-focused {
+          color: color.$theme_primary;
+        }
+      }
+
+      .MuiFormHelperText-root {
+        font-size: 12px;
+        margin-top: 4px;
+        color: color.$text;
+      }
+    }
+
+    .MuiSelect-select {
+      padding: 12px 14px;
+    }
+
+    .MuiButton-root {
+      &.MuiButton-outlined {
+        border-color: color.$theme_border;
+        color: color.$text;
+        font-weight: 400;
+
+        &:hover {
+          border-color: color.$theme_primary;
+          color: color.$theme_primary;
+          background-color: rgba(color.$theme_primary, 0.04);
+        }
+      }
+
+      &.MuiButton-contained {
+        background-color: color.$theme_primary;
+        color: white;
+        font-weight: 400;
+        box-shadow: none;
+
+        &:hover {
+          background-color: color.$theme_primary;
+          box-shadow: 0px 2px 8px rgba(color.$theme_primary, 0.3);
+        }
+      }
+    }
+
+    .MuiCard-root {
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+      border-radius: 6px;
+    }
+
+    .MuiChip-root {
+      &.MuiChip-sizeSmall {
+        height: 20px;
+        font-size: 11px;
+      }
+    }
+
+    .MuiIconButton-root {
+      &:hover {
+        background-color: rgba(0, 0, 0, 0.04);
+      }
+    }
+
+    .MuiAlert-root {
+      &.MuiAlert-standardInfo {
+        .MuiAlert-message {
+          font-size: 14px;
+        }
+      }
+    }
+  }
+}
+
+// Responsive design
+@media only screen and (max-width: 768px) {
+  .conditionBuilderContainer {
+    .conditionsList {
+      .conditionItem {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+
+        .conditionContent {
+          width: 100%;
+
+          .conditionText {
+            flex-wrap: wrap;
+            gap: 6px;
+          }
+        }
+
+        .conditionActions {
+          align-self: flex-end;
+        }
+      }
+    }
+
+    .addConditionCard {
+      .conditionForm {
+        .fieldSelectors {
+          grid-template-columns: 1fr;
+        }
+      }
+    }
+  }
+}
+
+// Animation for smooth transitions
+.conditionItem {
+  animation: slideIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

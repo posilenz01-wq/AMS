@@ -1,0 +1,28 @@
+# Namespace creation for UAT environment
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: uat
+  labels:
+    name: uat
+    environment: uat
+    app.kubernetes.io/name: asset-management-system
+    app.kubernetes.io/version: v1.0.0
+    app.kubernetes.io/managed-by: kubectl
+
+---
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all
+  namespace: uat
+spec:
+  podSelector: {}  # Selects all pods in the namespace
+  ingress:
+    - {}           # Allow all ingress from anywhere
+  egress:
+    - {}           # Allow all egress to anywhere
+  policyTypes:
+    - Ingress
+    - Egress

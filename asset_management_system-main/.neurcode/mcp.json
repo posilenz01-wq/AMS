@@ -1,0 +1,71 @@
+{
+    "mcpServers": {
+        "pylance": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@pylance-mcp/server@latest"
+            ]
+        },
+        "filesystem": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@modelcontextprotocol/server-filesystem",
+                "D:\\voyagecontrol\\gitlab\\asset_management_system"
+            ],
+            "alwaysAllow": [
+                "read_file",
+                "read_text_file",
+                "read_multiple_files",
+                "read_media_file",
+                "list_directory",
+                "create_directory",
+                "directory_tree",
+                "search_files",
+                "get_file_info"
+            ],
+            "disabledTools": []
+        },
+        "context7": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@upstash/context7-mcp@latest"
+            ]
+        },
+        "postgres": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@modelcontextprotocol/server-postgres",
+                "postgresql://user:pass@localhost:5432/db"
+            ]
+        },
+        "github": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@modelcontextprotocol/server-github"
+            ],
+            "env": {
+                "GITHUB_PERSONAL_ACCESS_TOKEN": "YOUR_TOKEN"
+            }
+        },
+        "gitlab": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@modelcontextprotocol/server-gitlab"
+            ],
+            "env": {
+                "GITLAB_URL": "https://gitlab.com",
+                "GITLAB_PERSONAL_ACCESS_TOKEN": "your_token_here"
+            }
+        },
+        "playwright": {
+            "command": "npx",
+            "args": ["-y", "@playwright/mcp@latest"]
+        }
+    }
+}

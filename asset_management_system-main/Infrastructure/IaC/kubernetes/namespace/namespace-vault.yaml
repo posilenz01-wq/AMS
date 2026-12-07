@@ -1,0 +1,28 @@
+# Namespace creation - Vault
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vault
+  labels:
+    name: vault
+    environment: infrastructure
+    app.kubernetes.io/name: vault
+    app.kubernetes.io/version: v1.0.0
+    app.kubernetes.io/managed-by: kubectl
+
+---
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all
+  namespace: vault
+spec:
+  podSelector: {}
+  ingress:
+    - {}
+  egress:
+    - {}
+  policyTypes:
+    - Ingress
+    - Egress

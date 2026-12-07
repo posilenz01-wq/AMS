@@ -1,0 +1,93 @@
+# ── Grafana Ingress ───────────────────────────────────────────────────────────
+# Grafana is split into its OWN ingress (no rewrite-target) because:
+#   GF_SERVER_SERVE_FROM_SUB_PATH=true means Grafana expects to RECEIVE the
+#   full path including /grafana prefix.  If nginx strips the prefix (rewrite
+#   /$2), Grafana sees /login, detects it should be at /grafana/login, and
+#   301-redirects → nginx strips again → ERR_TOO_MANY_REDIRECTS loop.
+#
+# By NOT having rewrite-target here, nginx passes /grafana/login as-is to
+# Grafana on port 3000, which is exactly what serve_from_sub_path=true expects.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana-ingress
+  namespace: observability
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/auth-type: basic
+    nginx.ingress.kubernetes.io/auth-secret: observability-basic-auth
+    nginx.ingress.kubernetes.io/auth-realm: 'Authentication Required - GWC Observability'
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "90"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - gwcassetvision.com
+      secretName: observability-tls
+  rules:
+    - host: gwcassetvision.com
+      http:
+        paths:
+          # No rewrite — full /grafana/... path passes through to Grafana.
+          # Grafana with serve_from_sub_path=true handles it correctly.
+          - path: /grafana
+            pathType: Prefix
+            backend:
+              service:
+                name: grafana
+                port:
+                  number: 3000
+
+---
+# ── Prometheus & Alertmanager Ingress ─────────────────────────────────────────
+# These backends do NOT use serve_from_sub_path, so nginx must strip the
+# /prometheus and /alertmanager prefixes before forwarding.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: observability-ingress
+  namespace: observability
+  annotations:
+    # Cluster-issuer is patched per overlay:
+    #   production  → letsencrypt-prod
+    #   uat         → letsencrypt-staging
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/auth-type: basic
+    nginx.ingress.kubernetes.io/auth-secret: observability-basic-auth
+    nginx.ingress.kubernetes.io/auth-realm: 'Authentication Required - GWC Observability'
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "90"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - gwcassetvision.com
+      secretName: observability-tls
+  rules:
+    - host: gwcassetvision.com
+      http:
+        paths:
+          - path: /prometheus(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: prometheus
+                port:
+                  number: 9090
+
+          - path: /alertmanager(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: alertmanager
+                port:
+                  number: 9093

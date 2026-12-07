@@ -1,0 +1,386 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-rules
+  namespace: observability
+data:
+  recording-rules.yml: |
+    # ── Recording Rules ────────────────────────────────────────────────────────
+    # Pre-aggregate high-cardinality metrics so Grafana dashboards stay fast
+    # regardless of tenant count. Named per Prometheus convention: level:metric:op
+    groups:
+      # ── HTTP / RED metrics per tenant ────────────────────────────────────────
+      - name: tenant_http_recording
+        interval: 30s
+        rules:
+          # Request rate per tenant (5m window)
+          - record: tenant:http_requests:rate5m
+            expr: |
+              sum by (tenant_id, namespace) (
+                rate(django_tenant_requests_total[5m])
+              )
+
+          # Error rate per tenant — HTTP 5xx only
+          - record: tenant:http_errors:rate5m
+            expr: |
+              sum by (tenant_id, namespace) (
+                rate(django_http_requests_total{status=~"5.."}[5m])
+              )
+
+          # Error ratio per tenant (fraction, 0–1)
+          - record: tenant:http_error_ratio:rate5m
+            expr: |
+              tenant:http_errors:rate5m
+              /
+              clamp_min(tenant:http_requests:rate5m, 0.001)
+
+          # p95 latency per tenant
+          - record: tenant:http_latency_p95:rate5m
+            expr: |
+              histogram_quantile(0.95,
+                sum by (tenant_id, le) (
+                  rate(django_http_request_duration_seconds_bucket[5m])
+                )
+              )
+
+          # p99 latency per tenant
+          - record: tenant:http_latency_p99:rate5m
+            expr: |
+              histogram_quantile(0.99,
+                sum by (tenant_id, le) (
+                  rate(django_http_request_duration_seconds_bucket[5m])
+                )
+              )
+
+      # ── Infrastructure aggregates ─────────────────────────────────────────
+      - name: infra_recording
+        interval: 60s
+        rules:
+          # Cluster-wide CPU utilisation (%)
+          - record: cluster:cpu_utilization:avg5m
+            expr: |
+              100 - (avg by (instance) (
+                irate(node_cpu_seconds_total{mode="idle"}[5m])
+              ) * 100)
+
+          # Cluster-wide memory utilisation (%)
+          - record: cluster:memory_utilization:avg
+            expr: |
+              (1 - (
+                node_memory_MemAvailable_bytes /
+                node_memory_MemTotal_bytes
+              )) * 100
+
+          # PVC usage ratio per claim
+          - record: pvc:disk_utilization:ratio
+            expr: |
+              kubelet_volume_stats_used_bytes
+              /
+              clamp_min(kubelet_volume_stats_capacity_bytes, 1)
+
+      # ── Celery aggregates ─────────────────────────────────────────────────
+      - name: celery_recording
+        interval: 30s
+        rules:
+          # Task success rate (5m)
+          - record: celery:task_success:rate5m
+            expr: |
+              sum by (task) (
+                rate(celery_tasks_total{state="SUCCESS"}[5m])
+              )
+
+          # Task failure rate (5m)
+          - record: celery:task_failure:rate5m
+            expr: |
+              sum by (task) (
+                rate(celery_tasks_total{state="FAILURE"}[5m])
+              )
+
+          # Task failure ratio
+          - record: celery:task_failure_ratio:rate5m
+            expr: |
+              celery:task_failure:rate5m
+              /
+              clamp_min(celery:task_success:rate5m + celery:task_failure:rate5m, 0.001)
+
+      # ── SLO burn rates ────────────────────────────────────────────────────
+      # Used by the SLO dashboard to track error budget consumption.
+      # Target: 99.9% availability = 0.1% error budget
+      - name: slo_recording
+        interval: 30s
+        rules:
+          # 1h burn rate — fast burn detection
+          - record: slo:http_error_ratio:rate1h
+            expr: |
+              sum(rate(django_http_requests_total{status=~"5.."}[1h]))
+              /
+              clamp_min(sum(rate(django_http_requests_total[1h])), 0.001)
+
+          # 6h burn rate — medium burn detection
+          - record: slo:http_error_ratio:rate6h
+            expr: |
+              sum(rate(django_http_requests_total{status=~"5.."}[6h]))
+              /
+              clamp_min(sum(rate(django_http_requests_total[6h])), 0.001)
+
+          # 24h burn rate — slow burn detection
+          - record: slo:http_error_ratio:rate24h
+            expr: |
+              sum(rate(django_http_requests_total{status=~"5.."}[24h]))
+              /
+              clamp_min(sum(rate(django_http_requests_total[24h])), 0.001)
+
+  alert-rules.yml: |
+    groups:
+      - name: asset_management_alerts
+        interval: 30s
+        rules:
+          # High CPU usage
+          - alert: HighCPUUsage
+            expr: |
+              100 - (avg by (instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+            for: 5m
+            labels:
+              severity: warning
+              component: infrastructure
+            annotations:
+              summary: "High CPU usage detected on {{ $labels.instance }}"
+              description: "CPU usage is above 80% (current value: {{ $value }}%)"
+
+          # High Memory usage
+          - alert: HighMemoryUsage
+            expr: |
+              (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+            for: 5m
+            labels:
+              severity: warning
+              component: infrastructure
+            annotations:
+              summary: "High memory usage on {{ $labels.instance }}"
+              description: "Memory usage is above 85% (current value: {{ $value }}%)"
+
+          # Pod CrashLooping — monitors all app namespaces, excludes infra namespaces
+          - alert: PodCrashLooping
+            expr: |
+              rate(kube_pod_container_status_restarts_total{namespace!~"kube-system|observability|ingress-nginx"}[15m]) > 0
+            for: 5m
+            labels:
+              severity: critical
+              component: application
+            annotations:
+              summary: "Pod {{ $labels.pod }} is crash looping"
+              description: "Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} is restarting frequently"
+
+          # Pod Not Ready — monitors all app namespaces
+          - alert: PodNotReady
+            expr: |
+              kube_pod_status_phase{namespace!~"kube-system|observability|ingress-nginx", phase!~"Running|Succeeded"} > 0
+            for: 10m
+            labels:
+              severity: warning
+              component: application
+            annotations:
+              summary: "Pod {{ $labels.pod }} not ready"
+              description: "Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} has been in {{ $labels.phase }} state for more than 10 minutes"
+
+          # Backend API High Error Rate
+          - alert: BackendHighErrorRate
+            expr: |
+              rate(django_http_responses_total_by_status_total{status=~"5.."}[5m]) > 0.05
+            for: 5m
+            labels:
+              severity: critical
+              component: backend
+            annotations:
+              summary: "High error rate in backend API"
+              description: "Backend is returning 5xx errors at {{ $value }} requests/sec"
+
+          # Backend API High Latency
+          - alert: BackendHighLatency
+            expr: |
+              histogram_quantile(0.95, rate(django_http_request_duration_seconds_bucket[5m])) > 2
+            for: 5m
+            labels:
+              severity: warning
+              component: backend
+            annotations:
+              summary: "High latency in backend API"
+              description: "95th percentile latency is {{ $value }}s"
+
+          # Database Connection Pool Exhaustion
+          - alert: DatabaseConnectionPoolExhaustion
+            expr: |
+              django_db_connections_total >= django_db_connections_max * 0.9
+            for: 5m
+            labels:
+              severity: critical
+              component: database
+            annotations:
+              summary: "Database connection pool near exhaustion"
+              description: "Database connection pool is at {{ $value }} connections"
+
+          # Celery Queue Backlog
+          - alert: CeleryQueueBacklog
+            expr: |
+              celery_queue_length > 1000
+            for: 10m
+            labels:
+              severity: warning
+              component: celery
+            annotations:
+              summary: "Celery queue has significant backlog"
+              description: "Queue {{ $labels.queue }} has {{ $value }} pending tasks"
+
+          # Celery Worker Down
+          - alert: CeleryWorkerDown
+            expr: |
+              up{job="celery-worker"} == 0
+            for: 5m
+            labels:
+              severity: critical
+              component: celery
+            annotations:
+              summary: "Celery worker is down"
+              description: "Celery worker {{ $labels.instance }} is not responding"
+
+          # Redis Down
+          - alert: RedisDown
+            expr: |
+              redis_up == 0
+            for: 2m
+            labels:
+              severity: critical
+              component: redis
+            annotations:
+              summary: "Redis is down"
+              description: "Redis instance {{ $labels.instance }} is not responding"
+
+          # PostgreSQL Down
+          - alert: PostgreSQLDown
+            expr: |
+              pg_up == 0
+            for: 2m
+            labels:
+              severity: critical
+              component: postgresql
+            annotations:
+              summary: "PostgreSQL is down"
+              description: "PostgreSQL instance {{ $labels.instance }} is not responding"
+
+          # Disk Space Low
+          - alert: DiskSpaceLow
+            expr: |
+              (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 15
+            for: 5m
+            labels:
+              severity: warning
+              component: infrastructure
+            annotations:
+              summary: "Low disk space on {{ $labels.instance }}"
+              description: "Disk space is below 15% (current: {{ $value }}%)"
+
+          # Ingress High 5xx Rate
+          - alert: IngressHigh5xxRate
+            expr: |
+              sum(rate(nginx_ingress_controller_requests{status=~"5.."}[5m])) / sum(rate(nginx_ingress_controller_requests[5m])) > 0.05
+            for: 5m
+            labels:
+              severity: critical
+              component: ingress
+            annotations:
+              summary: "High 5xx error rate in ingress"
+              description: "Ingress is returning 5xx errors at {{ $value | humanizePercentage }}"
+
+          # Deployment Replica Mismatch — monitors all app namespaces
+          - alert: DeploymentReplicaMismatch
+            expr: |
+              kube_deployment_spec_replicas{namespace!~"kube-system|observability|ingress-nginx"} != kube_deployment_status_replicas_available{namespace!~"kube-system|observability|ingress-nginx"}
+            for: 10m
+            labels:
+              severity: warning
+              component: kubernetes
+            annotations:
+              summary: "Deployment {{ $labels.deployment }} has replica mismatch"
+              description: "Deployment {{ $labels.deployment }} desired replicas != available replicas"
+
+          # Persistent Volume Usage High
+          - alert: PersistentVolumeUsageHigh
+            expr: |
+              (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100 > 85
+            for: 5m
+            labels:
+              severity: warning
+              component: storage
+            annotations:
+              summary: "PV {{ $labels.persistentvolumeclaim }} usage high"
+              description: "PV usage is above 85% (current: {{ $value }}%)"
+
+      - name: tenant_database_alerts
+        interval: 30s
+        rules:
+          # Tenant Database Provisioning Failure
+          - alert: TenantDatabaseProvisioningFailure
+            expr: |
+              increase(tenant_database_provisioning_failures_total[15m]) > 0
+            for: 1m
+            labels:
+              severity: critical
+              component: tenant-provisioning
+            annotations:
+              summary: "Tenant database provisioning failures detected"
+              description: "{{ $value }} tenant database provisioning failures in the last 15 minutes"
+
+          # Tenant Database Connection Issues
+          - alert: TenantDatabaseConnectionIssues
+            expr: |
+              tenant_database_connection_errors_total > 10
+            for: 5m
+            labels:
+              severity: warning
+              component: tenant-database
+            annotations:
+              summary: "Tenant database connection issues"
+              description: "Tenant {{ $labels.tenant }} experiencing connection errors"
+
+      - name: slo_alerts
+        interval: 30s
+        rules:
+          # Fast burn: consuming error budget 14x faster than allowed (triggers in ~1h)
+          - alert: SLOFastBurn
+            expr: |
+              slo:http_error_ratio:rate1h > (14 * 0.001)
+              and
+              slo:http_error_ratio:rate6h > (14 * 0.001)
+            for: 2m
+            labels:
+              severity: critical
+              component: slo
+            annotations:
+              summary: "SLO fast error budget burn detected"
+              description: "Error rate {{ $value | humanizePercentage }} — at this rate the monthly error budget will be exhausted in ~2 hours"
+
+          # Slow burn: consuming error budget 3x faster (triggers in ~3 days)
+          - alert: SLOSlowBurn
+            expr: |
+              slo:http_error_ratio:rate6h > (3 * 0.001)
+              and
+              slo:http_error_ratio:rate24h > (3 * 0.001)
+            for: 60m
+            labels:
+              severity: warning
+              component: slo
+            annotations:
+              summary: "SLO slow error budget burn detected"
+              description: "Error rate {{ $value | humanizePercentage }} — at this rate the monthly error budget will be exhausted in ~3 days"
+
+          # Per-tenant high error rate
+          - alert: TenantHighErrorRate
+            expr: |
+              tenant:http_error_ratio:rate5m > 0.05
+            for: 5m
+            labels:
+              severity: warning
+              component: tenant
+            annotations:
+              summary: "High error rate for tenant {{ $labels.tenant_id }}"
+              description: "Tenant {{ $labels.tenant_id }} error ratio is {{ $value | humanizePercentage }}"

@@ -1,0 +1,970 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-deployment
+  namespace: uat
+  labels:
+    app: asset-mgmt-backend
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: asset-mgmt-backend
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-backend
+    spec:
+      initContainers:
+      # 1) Wait for Redis
+      - name: wait-for-redis
+        image: busybox:1.36
+        command: ['sh', '-c']
+        args:
+          - |
+            set -e
+            echo "⏳ Waiting for Redis at ${REDIS_HOST}:${REDIS_PORT}..."
+            until nc -z "${REDIS_HOST}" "${REDIS_PORT}"; do
+              echo "  Redis not ready yet..."
+              sleep 2
+            done
+            echo "✅ Redis is reachable."
+        env:
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+
+      # 2) Wait for Celery worker to be available (via broker ping)
+      - name: wait-for-celery-worker
+        image: {{BACKEND_IMAGE}}
+        command: ['/bin/bash', '-c']
+        args:
+          - |
+            set -e
+            echo "⏳ Waiting for Celery worker to respond to ping..."
+            for i in $(seq 1 60); do
+              if celery -A asset_management_system inspect ping -t 5 >/tmp/celery_ping.json 2>/dev/null; then
+                echo "✅ Celery worker responded."
+                exit 0
+              fi
+              echo "  Celery not ready yet (attempt $i/60)..."
+              sleep 2
+            done
+            echo "❌ Celery worker did not respond in time."
+            exit 1
+        env:
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+
+      # 3) Migration
+      - name: migration
+        image: {{BACKEND_IMAGE}}
+        command: ['/bin/bash', '-c']
+        args:
+        - |
+          set -e
+          echo "🚀 Starting database migrations..."
+          echo "Checking migration graph..."
+          python manage.py ams_check_migration_graph
+          echo "📋 Running standard migrations..."
+          python manage.py ams_migrate --noinput
+          echo "🔧 Applying tenant migrations..."
+          python manage.py ams_migrate_tenants --noinput
+          echo "🎉 All migrations completed successfully!"
+          echo "🔄 Adjusting tenants inconsistencies..."
+          python manage.py adjust_inconsistency
+          echo "✅ Tenants inconsistencies adjusted."
+        env:
+        - name: CORS_ALLOWED_ORIGINS
+          value: "https://uat.gwcassetvision.com,https://admin.uat.gwcassetvision.com"
+        - name: CSRF_TRUSTED_ORIGINS
+          value: "https://uat.gwcassetvision.com,https://admin.uat.gwcassetvision.com"
+        - name: REQUEST_LOG_LEVEL
+          value: "INFO"
+        - name: DJANGO_LOG_LEVEL
+          value: "INFO"
+        - name: APP_LOG_LEVEL
+          value: "INFO"
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+        - name: ENVIRONMENT
+          value: "uat"
+        - name: INFRA_PROVIDER
+          value: "azure"
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: url
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: AUTH0_DOMAIN
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_DOMAIN
+        - name: AUTH0_API_IDENTIFIER
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_API_IDENTIFIER
+        - name: AUTH0_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_ID
+        - name: AUTH0_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_SECRET
+        - name: AUTH0_MANAGEMENT_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_ID
+        - name: AUTH0_MANAGEMENT_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_SECRET
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        volumeMounts:
+        - name: auth0-secrets-store
+          mountPath: "/mnt/secrets-store/auth0"
+          readOnly: true
+      containers:
+      - name: backend
+        image: {{BACKEND_IMAGE}}
+        ports:
+        - containerPort: 8000
+        command: ["gunicorn"]
+        args: [
+          "asset_management_system.wsgi:application",
+          "--bind", "0.0.0.0:8000",
+          "--workers", "4",
+          "--worker-class", "sync",
+          "--worker-connections", "1000",
+          "--max-requests", "1000",
+          "--max-requests-jitter", "100"
+          ]
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            cpu: "1000m"
+        startupProbe:
+          httpGet:
+            path: /health/ready/
+            port: 8000
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 30
+        readinessProbe:
+          httpGet:
+            path: /health/ready/
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+          successThreshold: 1
+        livenessProbe:
+          httpGet:
+            path: /health/live/
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+        env:
+        - name: CORS_ALLOWED_ORIGINS
+          value: "https://uat.gwcassetvision.com,https://admin.uat.gwcassetvision.com"
+        - name: CSRF_TRUSTED_ORIGINS
+          value: "https://uat.gwcassetvision.com,https://admin.uat.gwcassetvision.com"
+        - name: REQUEST_LOG_LEVEL
+          value: "INFO"
+        - name: DJANGO_LOG_LEVEL
+          value: "INFO"
+        - name: APP_LOG_LEVEL
+          value: "INFO"
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: url
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: RABBITMQ_HOST
+          value: "rabbitmq-service"
+
+        - name: RABBITMQ_PORT
+          value: "5672"
+
+        - name: RABBITMQ_VHOST
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secret
+              key: vhost
+
+        - name: RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secret
+              key: username
+
+        - name: RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secret
+              key: password
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        - name: ALLOWED_HOSTS
+          value: "*"
+        - name: AUTH0_DOMAIN
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_DOMAIN
+        - name: AUTH0_API_IDENTIFIER
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_API_IDENTIFIER
+        - name: AUTH0_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_ID
+        - name: AUTH0_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_SECRET
+        - name: AUTH0_MANAGEMENT_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_ID
+        - name: AUTH0_MANAGEMENT_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_SECRET
+        - name: ADMIN_EMAIL
+          value: "admin@example.com"
+        - name: ADMIN_FIRST_NAME
+          value: "Admin"
+        - name: ADMIN_LAST_NAME
+          value: "User"
+        - name: ADMIN_PASSWORD
+          value: "admin@123"
+        - name: MAX_UPLOAD_SIZE
+          value: "10"
+        - name: ENVIRONMENT
+          value: "uat"
+        - name: INFRA_PROVIDER
+          value: "azure"
+        - name: FRONTEND_BASE_URL
+          value: "{{FRONTEND_BASE_URL}}"
+        - name: ADMIN_FRONTEND_URL
+          value: "{{ADMIN_FRONTEND_URL}}"
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        # MQTT (Mosquitto Dynamic Security broker - apps.core.mqtt_security).
+        # MQTT_ADMIN_USERNAME/PASSWORD are the dynsec ADMIN account (creates/
+        # revokes reader and consumer credentials) - a different, more
+        # privileged identity than rfid-middleware's MQTT_USERNAME/PASSWORD
+        # (see rfid-middleware-uat.yaml), never combine the two secrets.
+        # MQTT_HOST here matches rfid-middleware-uat.yaml's own MQTT_HOST
+        # (an externally-reachable hostname, not the in-cluster
+        # "mosquitto-service" name dev uses) - both need to reach the same
+        # broker. MQTT_PUBLIC_HOST is set explicitly to the same
+        # externally-reachable hostname shown to physical reader devices.
+        - name: MQTT_HOST
+          value: "mqtt.uat.gwcassetvision.com"
+        - name: MQTT_PORT
+          value: "1883"
+        - name: MQTT_PUBLIC_HOST
+          value: "mqtt.uat.gwcassetvision.com"
+        - name: MQTT_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: username
+        - name: MQTT_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: password
+        volumeMounts:
+        - name: static-files
+          mountPath: /app/staticfiles
+        - name: media-files
+          mountPath: /app/mediafiles
+        - name: logs
+          mountPath: /app/logs
+        - name: auth0-secrets-store
+          mountPath: "/mnt/secrets-store/auth0"
+          readOnly: true
+        - name: azure-tenant-provisioning-secrets-store
+          mountPath: "/mnt/secrets-store/azure-tenant-provisioning"
+          readOnly: true
+      volumes:
+      - name: static-files
+        emptyDir: {}
+      - name: media-files
+        emptyDir: {}
+      - name: logs
+        emptyDir: {}
+      - name: auth0-secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "azure-auth0-secrets"
+      - name: azure-tenant-provisioning-secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "azure-tenant-provisioning-secrets"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+  namespace: uat
+  labels:
+    app: asset-mgmt-backend
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8000
+    targetPort: 8000
+    protocol: TCP
+    name: http
+  selector:
+    app: asset-mgmt-backend
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-worker-deployment
+  namespace: uat
+  labels:
+    app: asset-mgmt-celery-worker
+    component: worker
+    version: v1
+    app.kubernetes.io/name: uat-system
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: asset-mgmt-celery-worker
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-celery-worker
+        component: worker
+        version: v1
+    spec:
+      initContainers:
+      - name: wait-for-redis
+        image: busybox:1.36
+        command: ['sh', '-c']
+        args:
+          - |
+            set -e
+            echo "⏳ Waiting for Redis at ${REDIS_HOST}:${REDIS_PORT}..."
+            until nc -z "${REDIS_HOST}" "${REDIS_PORT}"; do sleep 2; done
+            echo "✅ Redis is reachable."
+        env:
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+      containers:
+      - name: celery-worker
+        image: {{BACKEND_IMAGE}}
+        command: ['celery', '-A', 'asset_management_system', 'worker', '--loglevel=info', '--concurrency=4']
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "200m"
+          limits:
+            cpu: "1000m"
+        startupProbe:
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - >
+                celery -A asset_management_system inspect ping -t 5
+          initialDelaySeconds: 60
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 20
+        livenessProbe:
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - >
+                celery -A asset_management_system inspect ping -t 5
+          periodSeconds: 30
+          timeoutSeconds: 15
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - >
+                celery -A asset_management_system inspect ping -t 5
+          periodSeconds: 20
+          timeoutSeconds: 15
+          failureThreshold: 3
+        env:
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: AUTH0_DOMAIN
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_DOMAIN
+        - name: AUTH0_API_IDENTIFIER
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_API_IDENTIFIER
+        - name: AUTH0_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_ID
+        - name: AUTH0_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_SECRET
+        - name: AUTH0_MANAGEMENT_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_ID
+        - name: AUTH0_MANAGEMENT_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_SECRET
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+        - name: ENVIRONMENT
+          value: "uat"
+        - name: INFRA_PROVIDER
+          value: "azure"
+        - name: FRONTEND_BASE_URL
+          value: "{{FRONTEND_BASE_URL}}"
+        - name: ADMIN_FRONTEND_URL
+          value: "{{ADMIN_FRONTEND_URL}}"
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        # MQTT (Mosquitto Dynamic Security broker - apps.core.mqtt_security) -
+        # see the backend container's env block above for the full reasoning.
+        - name: MQTT_HOST
+          value: "mqtt.uat.gwcassetvision.com"
+        - name: MQTT_PORT
+          value: "1883"
+        - name: MQTT_PUBLIC_HOST
+          value: "mqtt.uat.gwcassetvision.com"
+        - name: MQTT_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: username
+        - name: MQTT_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: password
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: terraform-workspace
+          mountPath: /tmp/terraform
+        - name: terraform-cache
+          mountPath: /home/celery/.terraform.d
+        - name: auth0-secrets-store
+          mountPath: "/mnt/secrets-store/auth0"
+          readOnly: true
+        - name: azure-tenant-provisioning-secrets-store
+          mountPath: "/mnt/secrets-store/azure-tenant-provisioning"
+          readOnly: true
+      volumes:
+      - name: terraform-workspace
+        emptyDir: {}
+      - name: terraform-cache
+        emptyDir: {}
+      - name: auth0-secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "azure-auth0-secrets"
+      - name: azure-tenant-provisioning-secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "azure-tenant-provisioning-secrets"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-beat-deployment
+  namespace: uat
+  labels:
+    app: asset-mgmt-celery-beat
+    component: scheduler
+    version: v1
+    app.kubernetes.io/name: uat-system
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: asset-mgmt-celery-beat
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-celery-beat
+        component: scheduler
+        version: v1
+    spec:
+      containers:
+      - name: celery-beat
+        image: {{BACKEND_IMAGE}}
+        command: ['celery', '-A', 'asset_management_system', 'beat', '--loglevel=info', '--schedule=/tmp/celerybeat-schedule']
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "50m"
+        env:
+        - name: ADMIN_POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: host
+        - name: ADMIN_POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: database
+        - name: ADMIN_POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: username
+        - name: ADMIN_POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-secret
+              key: password
+        - name: ADMIN_POSTGRES_PORT
+          value: "5432"
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: DJANGO_SETTINGS_MODULE
+          value: "settings.production"
+        - name: CELERY_BROKER_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_BROKER_URL
+        - name: CELERY_RESULT_BACKEND
+          valueFrom:
+            secretKeyRef:
+              name: redis-secret
+              key: CELERY_RESULT_BACKEND
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: django-secret
+              key: DJANGO_SECRET_KEY
+        - name: ENVIRONMENT
+          value: "uat"
+        - name: INFRA_PROVIDER
+          value: "azure"
+        - name: FRONTEND_BASE_URL
+          value: "{{FRONTEND_BASE_URL}}"
+        - name: ADMIN_FRONTEND_URL
+          value: "{{ADMIN_FRONTEND_URL}}"
+        - name: AUTH0_DOMAIN
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_DOMAIN
+        - name: AUTH0_API_IDENTIFIER
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_API_IDENTIFIER
+        - name: AUTH0_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_ID
+        - name: AUTH0_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_CLIENT_SECRET
+        - name: AUTH0_MANAGEMENT_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_ID
+        - name: AUTH0_MANAGEMENT_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: auth0-secret
+              key: AUTH0_MANAGEMENT_CLIENT_SECRET
+        - name: AZURE_SUBSCRIPTION_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_SUBSCRIPTION_ID
+              optional: true
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_TENANT_ID
+              optional: true
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_ID
+              optional: true
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_CLIENT_SECRET
+              optional: true
+        - name: AZURE_KEY_VAULT_URL
+          valueFrom:
+            secretKeyRef:
+              name: azure-tenant-provisioning-secrets
+              key: AZURE_KEY_VAULT_URL
+              optional: true
+        # MQTT (Mosquitto Dynamic Security broker - apps.core.mqtt_security) -
+        # see the backend container's env block above for the full reasoning.
+        - name: MQTT_HOST
+          value: "mqtt.uat.gwcassetvision.com"
+        - name: MQTT_PORT
+          value: "1883"
+        - name: MQTT_PUBLIC_HOST
+          value: "mqtt.uat.gwcassetvision.com"
+        - name: MQTT_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: username
+        - name: MQTT_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mqtt-admin-secret
+              key: password
+        volumeMounts:
+        - name: celery-beat-schedule
+          mountPath: /tmp
+        - name: auth0-secrets-store
+          mountPath: "/mnt/secrets-store/auth0"
+          readOnly: true
+        - name: azure-tenant-provisioning-secrets-store
+          mountPath: "/mnt/secrets-store/azure-tenant-provisioning"
+          readOnly: true
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: celery-beat-schedule
+        emptyDir: {}
+      - name: auth0-secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "azure-auth0-secrets"
+      - name: azure-tenant-provisioning-secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "azure-tenant-provisioning-secrets"
+

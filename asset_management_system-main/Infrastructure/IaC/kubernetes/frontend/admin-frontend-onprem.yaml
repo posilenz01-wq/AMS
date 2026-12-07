@@ -1,0 +1,129 @@
+# =============================================================================
+# Admin Frontend (React / Nginx) — On-Premises Environment
+# Namespace: onprem
+# Key differences from development:
+#   - Single replica (POC single-node RKE2)
+#   - No HPA (not needed for POC)
+# =============================================================================
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin-frontend-deployment
+  namespace: onprem
+  labels:
+    app: asset-mgmt-admin-frontend
+    component: admin-frontend
+    version: v1
+    environment: onprem
+    app.kubernetes.io/name: onprem-system
+    app.kubernetes.io/component: admin-frontend
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: asset-mgmt-admin-frontend
+  template:
+    metadata:
+      labels:
+        app: asset-mgmt-admin-frontend
+        component: admin-frontend
+        version: v1
+    spec:
+      containers:
+      - name: admin-frontend
+        image: {{ADMIN_FRONTEND_IMAGE}}
+        ports:
+        - containerPort: 8001
+          name: http
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "200m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8001
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8001
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        env:
+        - name: DEPLOYMENT_TIMESTAMP
+          value: "{{DEPLOYMENT_TIMESTAMP}}"
+        - name: BUILD_VERSION
+          value: "{{BUILD_VERSION}}"
+        envFrom:
+        - configMapRef:
+            name: frontend-config
+        - secretRef:
+            name: frontend-secrets
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 101
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: nginx-cache
+          mountPath: /var/cache/nginx
+        - name: nginx-run
+          mountPath: /var/run
+        # Runtime env injection: overlays the baked-in env-config.js with
+        # the site-specific values from the admin-env-config ConfigMap.
+        # Works even with readOnlyRootFilesystem: true (kubelet mounts it
+        # before the container starts — no container-side writes needed).
+        - name: env-config
+          mountPath: /usr/share/nginx/html/env-config.js
+          subPath: env-config.js
+          readOnly: true
+      volumes:
+      - name: nginx-cache
+        emptyDir: {}
+      - name: nginx-run
+        emptyDir: {}
+      - name: env-config
+        configMap:
+          name: admin-env-config
+          items:
+          - key: env-config.js
+            path: env-config.js
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: admin-frontend-service
+  namespace: onprem
+  labels:
+    app: asset-mgmt-admin-frontend
+    component: admin-frontend
+    environment: onprem
+    app.kubernetes.io/name: onprem-system
+    app.kubernetes.io/component: admin-frontend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8001
+  selector:
+    app: asset-mgmt-admin-frontend

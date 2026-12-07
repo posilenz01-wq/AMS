@@ -1,0 +1,250 @@
+{
+  "validTestData": {
+    "minimumRequiredFields": {
+      "name": "Test Laptop Minimum",
+      "type": "Electronic/Computer",
+      "purchase_date": "2023-04-15",
+      "cost": 1000.00,
+      "serial_number": "MIN12345"
+    },
+    "allFields": {
+      "name": "Test Laptop Complete",
+      "description": "Complete test laptop with all fields",
+      "type": "Electronic/Computer",
+      "purchase_date": "2023-04-15",
+      "cost": 1200.00,
+      "vendor": "Test Vendor Inc.",
+      "manufacturer": "Test Manufacturer",
+      "model": "Test Model X1",
+      "serial_number": "COMP12345"
+    },
+    "multipleAssets": [
+      {
+        "name": "Test Desktop 1",
+        "description": "Test desktop computer 1",
+        "type": "Electronic/Computer",
+        "purchase_date": "2023-03-10",
+        "cost": 1500.00,
+        "vendor": "Test Vendor Inc.",
+        "manufacturer": "Test Manufacturer",
+        "model": "Desktop Pro X",
+        "serial_number": "DESK12345"
+      },
+      {
+        "name": "Test Monitor 1",
+        "description": "Test monitor 1",
+        "type": "Electronic/Peripheral",
+        "purchase_date": "2023-03-10",
+        "cost": 300.00,
+        "vendor": "Test Vendor Inc.",
+        "manufacturer": "Test Manufacturer",
+        "model": "Monitor 24",
+        "serial_number": "MON12345"
+      },
+      {
+        "name": "Test Keyboard 1",
+        "description": "Test keyboard 1",
+        "type": "Electronic/Peripheral",
+        "purchase_date": "2023-03-10",
+        "cost": 50.00,
+        "vendor": "Test Vendor Inc.",
+        "manufacturer": "Test Manufacturer",
+        "model": "Keyboard Pro",
+        "serial_number": "KEY12345"
+      }
+    ]
+  },
+  "invalidTestData": {
+    "missingRequiredFields": {
+      "description": "Asset with missing required fields",
+      "vendor": "Test Vendor Inc.",
+      "manufacturer": "Test Manufacturer"
+    },
+    "invalidDataTypes": {
+      "name": "Invalid Data Types",
+      "description": "Asset with invalid data types",
+      "type": "Electronic/Computer",
+      "purchase_date": "not-a-date",
+      "cost": "not-a-number",
+      "vendor": 12345,
+      "manufacturer": "Test Manufacturer",
+      "model": "Test Model X1",
+      "serial_number": "INV12345"
+    },
+    "invalidDates": [
+      {
+        "name": "Invalid Date 1",
+        "type": "Electronic/Computer",
+        "purchase_date": "13/13/2023",
+        "cost": 1000.00,
+        "serial_number": "DATE12345"
+      },
+      {
+        "name": "Invalid Date 2",
+        "type": "Electronic/Computer",
+        "purchase_date": "2023-02-30",
+        "cost": 1000.00,
+        "serial_number": "DATE12346"
+      },
+      {
+        "name": "Future Date",
+        "type": "Electronic/Computer",
+        "purchase_date": "2025-01-01",
+        "cost": 1000.00,
+        "serial_number": "DATE12347"
+      }
+    ],
+    "invalidCosts": [
+      {
+        "name": "Negative Cost",
+        "type": "Electronic/Computer",
+        "purchase_date": "2023-04-15",
+        "cost": -1000.00,
+        "serial_number": "COST12345"
+      },
+      {
+        "name": "Text Cost",
+        "type": "Electronic/Computer",
+        "purchase_date": "2023-04-15",
+        "cost": "one thousand",
+        "serial_number": "COST12346"
+      },
+      {
+        "name": "Extremely Large Cost",
+        "type": "Electronic/Computer",
+        "purchase_date": "2023-04-15",
+        "cost": 1000000000000.00,
+        "serial_number": "COST12347"
+      }
+    ],
+    "duplicateSerialNumber": {
+      "name": "Duplicate Serial",
+      "type": "Electronic/Computer",
+      "purchase_date": "2023-04-15",
+      "cost": 1000.00,
+      "serial_number": "DUP12345"
+    }
+  },
+  "testUsers": {
+    "assetManager": {
+      "username": "asset_manager",
+      "password": "secure_password",
+      "role": "Asset Manager"
+    },
+    "regularUser": {
+      "username": "regular_user",
+      "password": "secure_password",
+      "role": "Regular User"
+    }
+  },
+  "testFiles": {
+    "validFiles": [
+      {
+        "name": "valid_invoice.pdf",
+        "type": "application/pdf",
+        "size": "500KB",
+        "description": "Valid PDF invoice"
+      },
+      {
+        "name": "valid_document.docx",
+        "type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "size": "300KB",
+        "description": "Valid DOCX document"
+      }
+    ],
+    "invalidFiles": [
+      {
+        "name": "invalid_executable.exe",
+        "type": "application/x-msdownload",
+        "size": "1MB",
+        "description": "Invalid executable file"
+      },
+      {
+        "name": "invalid_script.sh",
+        "type": "application/x-sh",
+        "size": "10KB",
+        "description": "Invalid shell script"
+      },
+      {
+        "name": "oversized_file.pdf",
+        "type": "application/pdf",
+        "size": "20MB",
+        "description": "Valid file type but exceeds size limit"
+      }
+    ]
+  },
+  "apiRequests": {
+    "validRequest": {
+      "url": "http://localhost:8000/api/assets",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer {valid_token}"
+      },
+      "body": {
+        "name": "API Test Laptop",
+        "description": "Laptop created via API",
+        "type": "Electronic/Computer",
+        "purchase_date": "2023-04-15",
+        "cost": 1300.00,
+        "vendor": "API Vendor",
+        "manufacturer": "API Manufacturer",
+        "model": "API Model X1",
+        "serial_number": "API12345"
+      }
+    },
+    "invalidRequests": {
+      "missingRequiredFields": {
+        "url": "http://localhost:8000/api/assets",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {valid_token}"
+        },
+        "body": {
+          "description": "Laptop with missing required fields",
+          "vendor": "API Vendor",
+          "manufacturer": "API Manufacturer"
+        }
+      },
+      "invalidDataTypes": {
+        "url": "http://localhost:8000/api/assets",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {valid_token}"
+        },
+        "body": {
+          "name": "Invalid Data Types",
+          "description": "Asset with invalid data types",
+          "type": "Electronic/Computer",
+          "purchase_date": "not-a-date",
+          "cost": "not-a-number",
+          "vendor": 12345,
+          "manufacturer": "API Manufacturer",
+          "model": "API Model X1",
+          "serial_number": "API12345"
+        }
+      },
+      "invalidAuthentication": {
+        "url": "http://localhost:8000/api/assets",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer invalid_token"
+        },
+        "body": {
+          "name": "API Test Laptop",
+          "description": "Laptop created via API",
+          "type": "Electronic/Computer",
+          "purchase_date": "2023-04-15",
+          "cost": 1300.00,
+          "vendor": "API Vendor",
+          "manufacturer": "API Manufacturer",
+          "model": "API Model X1",
+          "serial_number": "API12345"
+        }
+      }
+    }
+  }
+}

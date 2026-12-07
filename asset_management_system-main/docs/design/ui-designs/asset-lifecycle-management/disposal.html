@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Asset Disposal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50">
+  <div class="flex">
+    <!-- Sidebar -->
+    <div data-component="Sidebar" class="w-64 bg-gray-800 text-white h-screen fixed left-0 top-0">
+      <!-- See: components/sidebar.html -->
+    </div>
+    <!-- Main Content -->
+    <div class="ml-64 flex-1 min-h-screen">
+      <!-- Header -->
+      <div data-component="Header" class="flex items-center justify-between p-4 bg-white shadow-sm border-b border-gray-200">
+        <h1 class="text-2xl font-bold" data-prop="title">Asset Disposal</h1>
+        <div class="flex items-center space-x-4">
+          <span class="inline-block w-8 h-8 bg-gray-300 rounded-full"></span>
+        </div>
+      </div>
+      <!-- Page Content -->
+      <div class="p-6 space-y-8">
+        <div class="flex justify-between items-center">
+          <h2 class="text-xl font-semibold">Initiate Disposal</h2>
+          <button class="btn-primary px-4 py-2 rounded-md bg-blue-600 text-white" data-component="Button" data-prop-variant="primary">Submit Disposal</button>
+        </div>
+        <form class="bg-white rounded-lg shadow-md p-6 space-y-4 max-w-2xl">
+          <div data-component="FormGroup" class="mb-4">
+            <label for="asset" class="block font-medium mb-1">Select Asset</label>
+            <select id="asset" name="asset" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="asset"></select>
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="method" class="block font-medium mb-1">Disposal Method</label>
+            <select id="method" name="method" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="method"></select>
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="reason" class="block font-medium mb-1">Disposal Reason</label>
+            <textarea id="reason" name="reason" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="reason"></textarea>
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="value" class="block font-medium mb-1">Expected Disposal Value</label>
+            <input type="number" id="value" name="value" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="value" />
+          </div>
+          <div data-component="FormGroup" class="mb-4">
+            <label for="documents" class="block font-medium mb-1">Upload Documents</label>
+            <input type="file" id="documents" name="documents" class="w-full px-3 py-2 border border-gray-300 rounded-md" data-prop="documents" multiple />
+          </div>
+        </form>
+        <div>
+          <h2 class="text-xl font-semibold mb-4">Disposal Approvals</h2>
+          <div class="bg-white rounded-lg shadow-md p-4">
+            <table class="min-w-full divide-y divide-gray-200">
+              <thead>
+                <tr>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Approver</th>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Comments</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="px-4 py-2">Finance Manager</td>
+                  <td class="px-4 py-2"><span class="px-2 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">Pending</span></td>
+                  <td class="px-4 py-2">-</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2">Asset Manager</td>
+                  <td class="px-4 py-2"><span class="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">Approved</span></td>
+                  <td class="px-4 py-2">Looks good</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

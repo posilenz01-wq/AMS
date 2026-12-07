@@ -1,0 +1,100 @@
+# -----------------------------------------------------------------------------
+# RFID Middleware - On-Premises
+# MQTT -> RabbitMQ
+# -----------------------------------------------------------------------------
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rfid-middleware-deployment
+  namespace: onprem
+  labels:
+    app: rfid-middleware
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rfid-middleware
+  template:
+    metadata:
+      labels:
+        app: rfid-middleware
+    spec:
+      containers:
+        - name: rfid-middleware
+          image: "{{RFID_MIDDLEWARE_IMAGE}}"
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - python
+            - src/app.py
+
+          env:
+            - name: MQTT_HOST
+              value: "mosquitto-service"
+
+            - name: MQTT_PORT
+              value: "1883"
+
+            # MQTT_USERNAME/PASSWORD are sourced from mqtt-consumer-secret,
+            # same convention as dev/uat (rfid-middleware-development.yaml,
+            # rfid-middleware-uat.yaml) - marked optional: true because the
+            # on-prem mosquitto broker (mqtt-onprem.yaml) runs with
+            # allow_anonymous true and no dynsec plugin loaded today, so the
+            # secret won't exist on most onprem installs yet; create
+            # mqtt-consumer-secret once dynsec is enabled.
+            - name: MQTT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mqtt-consumer-secret
+                  key: username
+                  optional: true
+
+            - name: MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mqtt-consumer-secret
+                  key: password
+                  optional: true
+
+            # ams/t/+/r/+ is the current topic scheme - matches
+            # backend/apps/core/mqtt_security/base.py's TOPIC_PREFIX = "ams/t"
+            # (the authoritative source) and what mosquitto/scripts/bootstrap-dynsec.sh
+            # and provision-reader.sh actually grant ACLs for. The previous
+            # ams/rfid/tenants/{tenant_id}/readers/{reader_id} shape (this used to be
+            # set to that) was replaced because its full UUIDs exceeded some reader
+            # firmware's topic-length limit - see rfid-middleware/README.md.
+            - name: MQTT_TOPIC_FILTER
+              value: "ams/t/+/r/+"
+
+            - name: RABBITMQ_HOST
+              value: "rabbitmq-service"
+
+            - name: RABBITMQ_PORT
+              value: "5672"
+
+            - name: RABBITMQ_VHOST
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: vhost
+
+            - name: RABBITMQ_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: username
+
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: password
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"

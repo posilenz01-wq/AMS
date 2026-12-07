@@ -1,0 +1,33 @@
+{{ define "email.default.html" }}
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: Arial, sans-serif; }
+    .alert { padding: 10px; margin: 10px 0; border-left: 4px solid; }
+    .critical { border-color: #d32f2f; background-color: #ffebee; }
+    .warning  { border-color: #f57c00; background-color: #fff3e0; }
+    .info     { border-color: #1976d2; background-color: #e3f2fd; }
+    .resolved { border-color: #388e3c; background-color: #e8f5e9; }
+  </style>
+</head>
+<body>
+  <h2>GWC Asset Management System — PRODUCTION Alert</h2>
+  <p><strong>Cluster:</strong> {{ .GroupLabels.cluster }}</p>
+  <p><strong>Environment:</strong> {{ .GroupLabels.environment }}</p>
+  {{ range .Alerts }}
+  <div class="alert {{ .Labels.severity }}">
+    <h3>{{ .Labels.alertname }}</h3>
+    <p><strong>Status:</strong> {{ .Status }}</p>
+    <p><strong>Severity:</strong> {{ .Labels.severity }}</p>
+    <p><strong>Summary:</strong> {{ .Annotations.summary }}</p>
+    <p><strong>Description:</strong> {{ .Annotations.description }}</p>
+    <p><strong>Started:</strong> {{ .StartsAt }}</p>
+    {{ if .EndsAt }}<p><strong>Ended:</strong> {{ .EndsAt }}</p>{{ end }}
+  </div>
+  {{ end }}
+  <p><a href="https://grafana.gwcassetvision.com">Open Grafana Dashboard</a></p>
+  <p><small>Automated alert — GWC Asset Vision monitoring infrastructure.</small></p>
+</body>
+</html>
+{{ end }}

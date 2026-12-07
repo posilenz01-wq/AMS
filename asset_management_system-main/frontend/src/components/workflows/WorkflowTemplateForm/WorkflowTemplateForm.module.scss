@@ -1,0 +1,436 @@
+@use '../../../styles/partials/color' as color;
+
+.workflowFormContainer {
+  position: relative;
+  min-height: calc(100vh - 150px);
+  padding-bottom: 50px;
+
+  .formContent {
+    flex: 1;
+    overflow-y: auto;
+    display: flex; 
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .stickyFooter {
+    background-color: #fdfdfd;
+    border-top: 1px solid #e0e0e0;
+    padding: 16px 24px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;   
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.1);
+  }
+}
+
+.formSection {
+  border-radius: 6px;
+  padding: 20px;
+  background-color: #fdfdfd;
+  border: 1px solid color.$theme_border;
+  margin-bottom: 20px;
+
+  .sectionHeader {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid color.$theme_border;
+
+    .sectionTitle {
+      font-size: 16px;
+      font-weight: 500;
+      color: color.$dark_color;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .conditionToggleBtn {
+      font-size: 14px;
+      height: 32px;
+    }
+  }
+
+  .fieldWrapper {
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+
+    .formField {
+      flex: 1;
+      min-width: 280px;
+
+      &.fullWidth {
+        flex: 1 1 100%;
+      }
+    }
+
+    .switchField {
+      display: flex;
+      align-items: center;
+      height: 56px; // Match TextField height
+      margin: 0;
+      
+      .MuiFormControlLabel-label {
+        font-size: 14px;
+        color: color.$text;
+      }
+    }
+  }
+
+  .helperText {
+    margin-top: 8px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .conditionBuilderWrapper {
+    margin-top: 16px;
+    padding: 16px;
+    background-color: color.$theme_bg;
+    border-radius: 6px;
+    border: 1px solid color.$theme_border;
+  }
+
+  .conditionsSummary {
+    margin-top: 12px;
+    padding: 8px 12px;
+    background-color: color.$active_chips_bg;
+    border-radius: 4px;
+    border-left: 3px solid color.$theme_primary;
+
+    .MuiTypography-root {
+      font-size: 13px;
+      color: color.$theme_primary;
+      font-weight: 500;
+    }
+  }
+
+  // Current conditions display in edit mode
+  .currentConditionsDisplay {
+    margin-top: 16px;
+    padding: 16px;
+    background-color: color.$theme_bg;
+    border-radius: 6px;
+    border: 1px solid color.$theme_border;
+  }
+
+  .conditionsPreview {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .conditionPreviewItem {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px;
+    background-color: #fdfdfd;
+    border-radius: 4px;
+    border: 1px solid color.$theme_border;
+    transition: box-shadow 0.2s ease;
+
+    &:hover {
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
+    }
+  }
+
+  .conditionPreviewContent {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+
+    .fieldName {
+      font-weight: 600;
+      color: color.$theme_primary;
+      font-size: 14px;
+    }
+
+    .operator {
+      font-weight: 500;
+      color: color.$text;
+      font-size: 13px;
+      padding: 2px 6px;
+      background-color: color.$active_chips_bg;
+      border-radius: 3px;
+    }
+
+    .value {
+      font-weight: 500;
+      color: color.$dark_color;
+      font-size: 14px;
+    }
+  }
+
+  .conditionMeta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    .conditionType {
+      font-size: 11px;
+      font-weight: 600;
+      color: color.$theme_primary;
+      text-transform: uppercase;
+      padding: 4px 8px;
+      background-color: color.$active_chips_bg;
+      border-radius: 12px;
+      border: 1px solid rgba(color.$theme_primary, 0.2);
+      white-space: nowrap;
+      min-width: 60px;
+      text-align: center;
+    }
+
+    .conditionActions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+
+      .editButton {
+        color: color.$text;
+        padding: 4px;
+
+        &:hover {
+          color: color.$theme_primary;
+          background-color: rgba(color.$theme_primary, 0.1);
+        }
+
+        &:disabled {
+          color: color.$disable_color;
+          cursor: not-allowed;
+        }
+      }
+
+      .deleteButton {
+        color: color.$text;
+        padding: 4px;
+
+        &:hover {
+          color: color.$danger_color;
+          background-color: rgba(color.$danger_color, 0.1);
+        }
+
+        &:disabled {
+          color: color.$disable_color;
+          cursor: not-allowed;
+        }
+      }
+    }
+  }
+}
+
+// Responsive design
+@media only screen and (max-width: 768px) {
+  .workflowFormContainer {
+    .formSection {
+      padding: 16px;
+      margin-bottom: 16px;
+
+      .sectionHeader {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+
+        .conditionToggleBtn {
+          align-self: flex-end;
+        }
+      }
+
+      .fieldWrapper {
+        flex-direction: column;
+        gap: 16px;
+
+        .formField {
+          min-width: unset;
+        }
+      }
+    }
+
+    .stickyFooter {
+      padding: 12px 16px;
+      gap: 8px;
+
+      button {
+        flex: 1;
+        max-width: 120px;
+      }
+    }
+  }
+}
+
+@media only screen and (min-width: 769px) and (max-width: 1024px) {
+  .workflowFormContainer {
+    .formSection {
+      .fieldWrapper {
+        .formField {
+          min-width: 240px;
+        }
+      }
+    }
+  }
+}
+
+// Custom Material-UI overrides for consistency
+.workflowFormContainer {
+  :global {
+    .MuiTextField-root {
+      .MuiInputBase-root {
+        background-color: color.$form_field_bg;
+        border-radius: 6px;
+        
+        &.Mui-focused {
+          .MuiOutlinedInput-notchedOutline {
+            border-color: color.$theme_primary;
+          }
+        }
+      }
+
+      .MuiInputLabel-root {
+        &.Mui-focused {
+          color: color.$theme_primary;
+        }
+      }
+
+      .MuiFormHelperText-root {
+        font-size: 12px;
+        margin-top: 4px;
+        color: color.$text;
+
+        &.Mui-error {
+          color: color.$danger_color;
+        }
+      }
+    }
+
+    .MuiFormControl-root {
+      .MuiInputBase-root {
+        background-color: color.$form_field_bg;
+        border-radius: 6px;
+      }
+
+      .MuiSelect-select {
+        padding: 12px 14px;
+      }
+
+      .MuiFormHelperText-root {
+        font-size: 12px;
+        margin-top: 4px;
+        color: color.$text;
+
+        &.Mui-error {
+          color: color.$danger_color;
+        }
+      }
+    }
+
+    .MuiAutocomplete-root {
+      .MuiInputBase-root {
+        background-color: color.$form_field_bg;
+        
+        .MuiAutocomplete-input {
+          padding: 6px 4px;
+        }
+      }
+
+      .MuiChip-root {
+        background-color: color.$active_chips_bg;
+        color: color.$theme_primary;
+        font-size: 12px;
+        height: 24px;
+
+        .MuiChip-deleteIcon {
+          color: color.$theme_primary;
+          font-size: 16px;
+
+          &:hover {
+            color: color.$danger_color;
+          }
+        }
+      }
+    }
+
+    .MuiSwitch-root {
+      .MuiSwitch-switchBase {
+        &.Mui-checked {
+          color: color.$theme_primary;
+
+          + .MuiSwitch-track {
+            background-color: rgba(color.$theme_primary, 0.6);
+          }
+        }
+      }
+    }
+
+    .MuiButton-root {
+      &.MuiButton-outlined {
+        border-color: color.$theme_border;
+        color: color.$text;
+        font-weight: 400;
+
+        &:hover {
+          border-color: color.$theme_primary;
+          color: color.$theme_primary;
+          background-color: rgba(color.$theme_primary, 0.04);
+        }
+      }
+
+      &.MuiButton-contained {
+        background-color: color.$theme_primary;
+        color: white;
+        font-weight: 400;
+        box-shadow: none;
+
+        &:hover {
+          background-color: color.$theme_primary;
+          box-shadow: 0px 2px 8px rgba(color.$theme_primary, 0.3);
+        }
+
+        &:disabled {
+          background-color: color.$disable_color !important;
+          color: rgba(0, 0, 0, 0.6) !important;
+          opacity: 0.7;
+        }
+      }
+    }
+
+    .MuiTooltip-tooltip {
+      background-color: color.$dark_color;
+      color: white;
+      font-size: 12px;
+      border-radius: 4px;
+      padding: 8px 12px;
+    }
+
+    .MuiAlert-root {
+      border-radius: 6px;
+      font-size: 14px;
+
+      &.MuiAlert-standardError {
+        background-color: rgba(color.$danger_color, 0.1);
+        color: color.$danger_color;
+        border: 1px solid rgba(color.$danger_color, 0.3);
+
+        .MuiAlert-icon {
+          color: color.$danger_color;
+        }
+      }
+    }
+
+    .MuiIconButton-root {
+      &:hover {
+        background-color: rgba(0, 0, 0, 0.04);
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+$align : ("start" : "flex-start", "end" : "flex-end", "center" : "center");
+$justify : ("start" : "flex-start", "end" : "flex-end", "center" : "center", "space_between" : "space-between");
+$column_gutter : 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100;
+
+/* Flex */
+.d_flex{
+    display: flex;
+    &.wrap{
+        flex-wrap: wrap;
+    }
+    @for $i from 1 through 30 {
+        &.gap_#{$i} {
+            gap: #{$i}px
+        }
+    }
+    @each $name, $value in $align {
+        &.align_#{$name} {
+            align-items: $value;
+        }
+    }
+    @each $name, $value in $justify {
+        &.justify_#{$name} {
+            justify-content: $value;
+        }
+    }
+
+     @each $val in $column_gutter {
+       .col_#{$val} {
+            width: $val* 1%;
+       }
+    }
+    .col_33{
+        width: 33.3%;
+    }
+    .col{
+        flex: 1;
+    }
+}

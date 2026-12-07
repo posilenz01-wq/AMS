@@ -1,0 +1,55 @@
+Auth0 
+username : rephy@posilenz.com
+password :MohammedYasin1
+
+
+Admin user
+
+username :rephy@posilenz.com
+password :MuhammedYasin1@
+
+
+
+Frontend-
+
+frontend-domain:
+
+dev-ak8oso1ncvzo1s6a.us.auth0.com
+
+
+frontend-ClientID:
+
+uaUmSGoV2GfI8rnWV84kDnkiujbdEtWn
+
+client secret:
+Ef0NqZZyOmVyRdWMActdIQImikKtgDnFttbQPWsbmweRGxTuLGcE8RvbOI90qBtF
+
+
+
+Backend-
+
+bacend domain:
+dev-ak8oso1ncvzo1s6a.us.auth0.com
+
+
+bacend ClientID:
+q2WQYvki25PBP7Vyl1DUhBOnbVj3HR5V
+
+client secret:
+nIJEIzNVrcpSWMCoocZbpTReFNs8GYdwlv0mDGMVcyadSAv09AmJKDYPPNPSN4E5
+
+Organization id:
+org_vDqXUn4aykCpN4nu
+
+userid:
+auth0|6b0ff1be2f36b9dd603d247a
+
+
+AZure 
+
+Subscription ID: 4c32ee88-b7ca-455d-9baf-df5c2d8453fe
+tenant id  e8e50520-a7fc-4c3b-b490-11dafc6bdf58
+Vault URI : https://kv-ams-dev-rephy.vault.azure.net/
+
+
+    "vaultUri": "https://kv-ams-local-ali.vault.azure.net/"

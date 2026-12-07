@@ -1,0 +1,23 @@
+# Observability and Monitoring Dependencies for Django Backend
+
+# Prometheus metrics
+django-prometheus==2.3.1
+prometheus-client==0.19.0
+
+# OpenTelemetry for distributed tracing
+opentelemetry-api==1.45.2
+opentelemetry-sdk==1.45.2
+opentelemetry-instrumentation==0.66b2
+opentelemetry-instrumentation-django==0.66b2
+opentelemetry-instrumentation-psycopg2==0.66b2
+opentelemetry-instrumentation-redis==0.66b2
+opentelemetry-instrumentation-celery==0.66b2
+opentelemetry-instrumentation-requests==0.66b2
+opentelemetry-exporter-otlp==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
+
+# Structured logging
+python-json-logger==2.0.7
+
+# APM and Performance Monitoring
+sentry-sdk==1.39.1

@@ -1,0 +1,65 @@
+# Production-specific patches for backend deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-deployment
+  namespace: production
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+      - name: backend
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        env:
+        - name: DJANGO_DEBUG
+          value: "False"
+        - name: DJANGO_LOG_LEVEL
+          value: "INFO"
+---
+# # Production-specific patches for celery worker
+# apiVersion: apps/v1
+# kind: Deployment
+# metadata:
+#   name: celery-worker-deployment
+#   namespace: production
+# spec:
+#   replicas: 3
+#   template:
+#     spec:
+#       containers:
+#       - name: celery-worker
+#         resources:
+#           requests:
+#             memory: "512Mi"
+#             cpu: "200m"
+#           limits:
+#             memory: "1Gi"
+#             cpu: "500m"
+#         command: ['celery', '-A', 'asset_management_system', 'worker', '--loglevel=info', '--concurrency=6']
+# ---
+# # Production-specific patches for celery beat
+# apiVersion: apps/v1
+# kind: Deployment
+# metadata:
+#   name: celery-beat-deployment
+#   namespace: production
+# spec:
+#   replicas: 1
+#   template:
+#     spec:
+#       containers:
+#       - name: celery-beat
+#         resources:
+#           requests:
+#             memory: "256Mi"
+#             cpu: "100m"
+#           limits:
+#             memory: "512Mi"
+#             cpu: "200m"

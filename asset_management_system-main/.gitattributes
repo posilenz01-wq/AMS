@@ -1,0 +1,17 @@
+# Fonts must never go through line-ending conversion — CRLF conversion
+# silently corrupts these binary formats (fails browser font sanitizers).
+*.otf binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.eot binary
+
+# Other binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary

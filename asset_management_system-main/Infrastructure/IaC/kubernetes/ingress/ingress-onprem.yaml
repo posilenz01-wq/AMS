@@ -1,0 +1,445 @@
+# =============================================================================
+# On-Premises Ingress — subdomain-per-service layout
+# Environment: onprem  |  Namespaces: onprem, vault, minio
+#
+# Prerequisites (all DuckDNS records → 20.9.36.190, set at https://www.duckdns.org):
+#   - gwconprem.duckdns.org         (frontend)
+#   - api-gwconprem.duckdns.org     (Django REST API)
+#   - admin-gwconprem.duckdns.org   (admin frontend)
+#   - auth-gwconprem.duckdns.org    (Authentik)
+#   - vault-gwconprem.duckdns.org   (HashiCorp Vault)
+#   - minio-gwconprem.duckdns.org   (MinIO S3 API)
+#   - gwcharbor.duckdns.org         (Harbor registry)
+#   - cert-manager + letsencrypt-prod ClusterIssuer applied
+#   - NGINX ingress controller running
+#   - Azure NSG: TCP 80 + 443 inbound open
+#
+# URL layout:
+#   https://gwconprem.duckdns.org/          → frontend (user app)
+#   https://admin-gwconprem.duckdns.org/    → admin-frontend
+#   https://api-gwconprem.duckdns.org/      → Django REST API
+#   https://auth-gwconprem.duckdns.org/     → Authentik OIDC/OAuth
+#   https://vault-gwconprem.duckdns.org/    → HashiCorp Vault (UI + API)
+#   https://minio-gwconprem.duckdns.org/    → MinIO S3 API (presigned URLs)
+#
+# NOTE: Ingress backends must live in the Ingress's own namespace, so the
+# Vault and MinIO Ingresses below are created in namespaces vault / minio.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Frontend (user app) — unchanged host
+# Admin frontend moved to its own host: admin-gwconprem.duckdns.org (see below)
+# -----------------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: frontend-ingress
+  namespace: onprem
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - gwconprem.duckdns.org
+      secretName: gwconprem-duckdns-tls
+  rules:
+    - host: gwconprem.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend-service
+                port:
+                  number: 80
+
+---
+# -----------------------------------------------------------------------------
+# Admin Frontend — dedicated host, routed under /admin (same pattern as
+# dev/production/uat's shared-host /admin path; container nginx.conf strips
+# the prefix internally, matching the SPA's basename/vite `base`).
+# -----------------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: admin-frontend-ingress
+  namespace: onprem
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - admin-gwconprem.duckdns.org
+      secretName: admin-gwconprem-duckdns-tls
+  rules:
+    - host: admin-gwconprem.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: admin-frontend-service
+                port:
+                  number: 80
+
+---
+# -----------------------------------------------------------------------------
+# Backend (Django REST API) — dedicated host, served at root
+# No /backend prefix, so no rewrite-target needed; gunicorn on port 8000
+# -----------------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: backend-ingress
+  namespace: onprem
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "500m"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "90"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api-gwconprem.duckdns.org
+      secretName: api-gwconprem-duckdns-tls
+  rules:
+    - host: api-gwconprem.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: backend-service
+                port:
+                  number: 8000
+
+---
+# -----------------------------------------------------------------------------
+# Authentik — OIDC / OAuth2 / SAML identity provider
+# Large proxy buffers required for OAuth token responses
+#
+# Dedicated host: auth-gwconprem.duckdns.org — Authentik is served at the
+# root of its own subdomain, so its natural paths work as-is
+# (/application/o/..., /if/flow/..., /flows/..., /static/..., /api/v3/...).
+# No /auth prefix, no rewrite-target, no proxy_redirect Location rewriting.
+#
+# Headers forwarded so Authentik knows its public HTTPS origin:
+#   X-Forwarded-Proto  → https  (Authentik uses this for cookie Secure flag + CSRF)
+#   X-Forwarded-Host   → auth-gwconprem.duckdns.org
+# -----------------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: authentik-ingress
+  namespace: onprem
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "128k"
+    nginx.ingress.kubernetes.io/proxy-buffers-number: "4"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "90"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_set_header X-Forwarded-Host $host;
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - auth-gwconprem.duckdns.org
+      secretName: auth-gwconprem-duckdns-tls
+  rules:
+    - host: auth-gwconprem.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+
+---
+# -----------------------------------------------------------------------------
+# Authentik internal paths — served at root level (no prefix stripping)
+#
+# Problem: nginx strips /auth before proxying to Authentik (rewrite-target: /$2).
+# Authentik generates root-relative asset/flow URLs in its HTML:
+#   href="/static/dist/authentik.css"   src="/static/dist/poly-*.js"
+#   href="/if/flow/..."                 href="/api/v3/..."
+# These have NO /auth prefix, so they land here — nginx routes them directly
+# to Authentik with the full path intact. No rewrite, no proxy_redirect needed.
+#
+# Path priority (nginx ingress uses longest-prefix wins):
+#   /static/ (9 chars) > / (1 char) — frontend's catch-all / does NOT steal these
+#   /if/     (4 chars) > / (1 char)
+#   /api/v3/ (8 chars) > / (1 char)
+#
+# Safe from conflicts:
+#   Frontend (Vite) builds assets to /assets/, not /static/
+#   Backend API is at /backend/, not /api/v3/
+#   Admin frontend is at /admin, not /if/admin/ (Authentik admin UI)
+# -----------------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: authentik-paths-ingress
+  namespace: onprem
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "128k"
+    nginx.ingress.kubernetes.io/proxy-buffers-number: "4"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "90"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_set_header X-Forwarded-Host $host;
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - gwconprem.duckdns.org
+      secretName: gwconprem-duckdns-tls
+  rules:
+    - host: gwconprem.duckdns.org
+      http:
+        paths:
+          # Authentik login/enrollment/recovery flow UI
+          - path: /if/
+            pathType: Prefix
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+          # Authentik flow engine (authentication steps)
+          - path: /flows/
+            pathType: Prefix
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+          # Authentik static assets (CSS, JS bundles, images, icons)
+          - path: /static/
+            pathType: Prefix
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+          # Authentik REST API (called by its own frontend during login flow)
+          - path: /api/v3/
+            pathType: Prefix
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+          # OIDC discovery + JWKS endpoints
+          - path: /.well-known/
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+          # OAuth2/OIDC application endpoints (token, authorize, userinfo, etc.)
+          # Authentik generates these URLs without the /auth prefix
+          - path: /application/
+            pathType: Prefix
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+          # Authentik outpost (forward auth / proxy provider)
+          - path: /outpost.goauthentik.io/
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+
+---
+# -----------------------------------------------------------------------------
+# Authentik WebSocket — real-time flow updates (/ws/client/)
+# Requires long timeouts + HTTP/1.1 upgrade headers.
+# Kept in a separate ingress so the upgrade annotations don't affect other paths.
+# -----------------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: authentik-ws-ingress
+  namespace: onprem
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - gwconprem.duckdns.org
+      secretName: gwconprem-duckdns-tls
+  rules:
+    - host: gwconprem.duckdns.org
+      http:
+        paths:
+          - path: /ws/
+            pathType: Prefix
+            backend:
+              service:
+                name: authentik-service
+                port:
+                  number: 9000
+
+---
+# -----------------------------------------------------------------------------
+# HashiCorp Vault — dedicated host, served at root (UI at /ui, API at /v1)
+#
+# Vault runs OUTSIDE the cluster as a systemd service on the VM itself
+# (vault.service, /usr/local/bin/vault server -config=/etc/vault.d/vault.hcl).
+# There is no vault pod/service in Kubernetes, so we bridge to the host:
+#
+#   Ingress → Service (no selector) → manual Endpoints → <node-private-IP>:8200
+#
+# A selector-less Service gets no Endpoints automatically; the Endpoints
+# object below supplies the host address by hand. Its metadata.name MUST
+# equal the Service name, and the port name must match ("vault-api").
+#
+# Endpoints IP 10.50.1.4 = node INTERNAL-IP of vm-onprem-poc (verified via
+# kubectl get nodes -o wide). Vault listener verified bound to 0.0.0.0:8200.
+# Do NOT use 127.0.0.1 (that is the ingress pod's own loopback) and avoid the
+# public IP (traffic would hairpin through the NSG).
+#
+# Vault host prerequisites:
+#   - if the listener has TLS enabled (tls_disable = 0), add annotation
+#     nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+#   - api_addr should be https://vault-gwconprem.duckdns.org
+# -----------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault-external
+  namespace: vault
+  labels:
+    app.kubernetes.io/name: vault
+spec:
+  clusterIP: None          # headless; nginx routes straight to the Endpoints
+  ports:
+    - name: vault-api
+      port: 8200
+      targetPort: 8200
+      protocol: TCP
+
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: vault-external     # MUST match the Service name above
+  namespace: vault
+subsets:
+  - addresses:
+      - ip: 10.50.1.4      # node INTERNAL-IP (vm-onprem-poc)
+    ports:
+      - name: vault-api    # MUST match the Service port name
+        port: 8200
+        protocol: TCP
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vault-ingress
+  namespace: vault
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - vault-gwconprem.duckdns.org
+      secretName: vault-gwconprem-duckdns-tls
+  rules:
+    - host: vault-gwconprem.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vault-external
+                port:
+                  number: 8200
+
+---
+# -----------------------------------------------------------------------------
+# MinIO — dedicated host for the S3 API (port 9000)
+#
+# MinIO is installed via helm (minio/minio) into namespace "minio";
+# Services: "minio" (S3 API, 9000) and "minio-console" (UI, 9001).
+# This host serves the S3 API because the backend generates presigned /
+# public object URLs from its endpoint — browsers must reach the API
+# directly. The console UI stays internal (kubectl port-forward), or add a
+# separate minio-console-gwconprem host later if needed.
+#
+# proxy-body-size "0" = unlimited: S3 multipart parts can be up to 5 GiB.
+# Request buffering off so large uploads stream to MinIO instead of
+# spooling to the ingress controller's disk first.
+# -----------------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minio-ingress
+  namespace: minio
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "90"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - minio-gwconprem.duckdns.org
+      secretName: minio-gwconprem-duckdns-tls
+  rules:
+    - host: minio-gwconprem.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: minio
+                port:
+                  number: 9000

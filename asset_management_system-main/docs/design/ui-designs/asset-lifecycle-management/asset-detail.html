@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Asset Detail</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50">
+  <div class="flex">
+    <!-- Sidebar -->
+    <div data-component="Sidebar" class="w-64 bg-gray-800 text-white h-screen fixed left-0 top-0">
+      <!-- See: components/sidebar.html -->
+    </div>
+    <!-- Main Content -->
+    <div class="ml-64 flex-1 min-h-screen">
+      <!-- Header -->
+      <div data-component="Header" class="flex items-center justify-between p-4 bg-white shadow-sm border-b border-gray-200">
+        <h1 class="text-2xl font-bold" data-prop="title">Asset Detail</h1>
+        <div class="flex items-center space-x-4">
+          <span class="inline-block w-8 h-8 bg-gray-300 rounded-full"></span>
+        </div>
+      </div>
+      <!-- Page Content -->
+      <div class="p-6 space-y-8">
+        <div class="flex flex-col md:flex-row md:space-x-8">
+          <!-- Asset Info Card -->
+          <div class="bg-white rounded-lg shadow-md p-6 w-full md:w-1/3 space-y-4" data-component="AssetCard">
+            <div class="flex items-center space-x-4">
+              <div class="w-16 h-16 bg-gray-200 rounded-lg"></div>
+              <div>
+                <h2 class="text-xl font-semibold" data-prop="assetName">Asset Name</h2>
+                <span class="text-sm text-gray-500" data-prop="assetType">Type</span>
+              </div>
+            </div>
+            <div>
+              <span class="font-medium">Status:</span>
+              <span data-component="StatusBadge" class="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800" data-prop="status">Active</span>
+            </div>
+            <div>
+              <span class="font-medium">Custodian:</span>
+              <span data-prop="custodian">John Doe</span>
+            </div>
+            <div>
+              <span class="font-medium">Location:</span>
+              <span data-prop="location">Warehouse A</span>
+            </div>
+            <div>
+              <span class="font-medium">RFID Tag:</span>
+              <span data-prop="rfidTag">1234567890</span>
+            </div>
+          </div>
+          <!-- Technical Specs & History -->
+          <div class="flex-1 space-y-6">
+            <div class="bg-white rounded-lg shadow-md p-6">
+              <h3 class="text-lg font-semibold mb-2">Technical Specifications</h3>
+              <div class="grid grid-cols-2 gap-4 text-sm">
+                <div><span class="font-medium">Manufacturer:</span> <span data-prop="manufacturer">ABC Corp</span></div>
+                <div><span class="font-medium">Model:</span> <span data-prop="model">X1000</span></div>
+                <div><span class="font-medium">Serial Number:</span> <span data-prop="serialNumber">SN12345</span></div>
+                <div><span class="font-medium">Warranty Expiry:</span> <span data-prop="warrantyExpiry">2026-12-31</span></div>
+              </div>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-6">
+              <h3 class="text-lg font-semibold mb-2">Lifecycle History</h3>
+              <div data-component="Timeline" class="relative border-l-2 border-gray-200 ml-3 pl-6 py-2">
+                <!-- See: components/timeline.html (to be created) -->
+                <div class="mb-6 relative">
+                  <div class="absolute -left-6 top-1 w-4 h-4 bg-blue-500 rounded-full border-2 border-white"></div>
+                  <div>
+                    <div class="font-medium">Deployed</div>
+                    <div class="text-xs text-gray-500">2025-04-01 by John Doe</div>
+                    <div class="text-sm">Asset deployed to Warehouse A</div>
+                  </div>
+                </div>
+                <div class="mb-6 relative">
+                  <div class="absolute -left-6 top-1 w-4 h-4 bg-green-500 rounded-full border-2 border-white"></div>
+                  <div>
+                    <div class="font-medium">Acquired</div>
+                    <div class="text-xs text-gray-500">2025-03-15 by Jane Smith</div>
+                    <div class="text-sm">Asset acquired and tagged</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

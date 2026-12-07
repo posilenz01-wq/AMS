@@ -1,0 +1,28 @@
+# Namespace creation - must be applied first 
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: development
+  labels:
+    name: development
+    environment: development
+    app.kubernetes.io/name: asset-management-system
+    app.kubernetes.io/version: v1.0.0
+    app.kubernetes.io/managed-by: kubectl
+
+---
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all
+  namespace: development
+spec:
+  podSelector: {}  # Selects all pods in the namespace
+  ingress:
+    - {}           # Allow all ingress from anywhere
+  egress:
+    - {}           # Allow all egress to anywhere
+  policyTypes:
+    - Ingress
+    - Egress
